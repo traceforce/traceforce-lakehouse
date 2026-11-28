@@ -12,8 +12,12 @@ structured, append-only ledger, mirrored to the lakehouse as `enforcement_events
 `tables/enforcement_events.md`). Prefer it for "what did TraceForce prevent" — **when it has
 coverage**: the ledger is feature-flagged (`enable_enforcement_events`, default OFF) and newer than
 the activity it audits, so an EMPTY table, or a question about a period before the ledger's own
-`MIN(detected_at)`, means "not recorded", never "nothing prevented". In those cases fall back to
-the per-agent `agent_events` heuristics below and say so: the answer's coverage is partial. The Prevented view
+`MIN(detected_at)` **or after its newest row (`MAX(created_at)`)**, means "not recorded", never
+"nothing prevented". The upper bound matters daily: the ledger mirrors once a day (12:30 UTC, from
+the ~11:00 export) while `agent_events` loads hourly, so "today" / "last 24h" questions sit mostly
+ahead of the ledger, and a `deny_once` whose override missed the export cut reads as prevented
+until the next run. In those cases fall back to the hourly `traceforce.enforcement` rows and the
+per-agent `agent_events` heuristics below and say so: the answer's coverage is partial. The Prevented view
 excludes `action = 'allowed_after_warn'` (the user overrode the warning) AND any `deny_once` whose
 `(org_id, correlation_id)` has a matching `allowed_after_warn` — the hook stamps the same
 `correlation_id` on a warn and its later override, so an overridden warn's `deny_once` row must be
@@ -40,7 +44,10 @@ identical to a user-installed hook's `tool_decision` `reject` (`source = 'hook'`
 heuristics below **cannot** separate them on their own (a `source = 'hook'` reject may be TraceForce's
 block OR the user's hook; a reject on a native `ask` / `user_*` may be a TraceForce tool-call warn OR
 the agent's own prompt). The `enforcement_events` ledger is the only reliable discriminator, joined on
-`tool_use_id` (but see the per-agent join caveat below):
+`tool_use_id` (see `tables/enforcement_events.md` on `tool_use_id` for the callbacks that supply
+no per-call id). Rows ingested before module 1.9.0 keep `tool_call_id` NULL for Codex, Cursor and
+Copilot enforcement rows — the id was only in `attrs_json`, and ingest never re-reads an object it
+has already loaded:
 
 - A `tool_decision` `reject` with `source = 'hook'`, or any `ask` / `user_*`, with **no**
   `enforcement_events` row on the same `tool_use_id`, is **unknown** — a missing row does NOT prove it
@@ -62,11 +69,19 @@ the agent's own prompt). The `enforcement_events` ledger is the only reliable di
   prompt or @-file enforcement has no tool call, and Cursor's file-read and MCP-execution callbacks
   (and its shell callback before cursor-agent 2026.10.01) supply **no per-call id at all** —
   `COALESCE` cannot recover an id absent from both attributes, so those tool-call denials cannot be
-  attributed via this hourly fallback either (see tables/enforcement_events.md on `tool_use_id`). So count a call as TraceForce's when either the ledger OR a
-  `traceforce.enforcement` row has that `tool_call_id`. These rows also carry no `user_email` and (for
-  Codex) the turn id as `prompt_id`, and nothing excludes `event_name = 'traceforce.enforcement'` from
-  the usage counts yet, so they inflate activity/prompt counts and Unattributed — exclude them there
-  (follow-up).
+  attributed via this hourly fallback either (see tables/enforcement_events.md on `tool_use_id`).
+  These rows are written **whatever the feature flag says** — the flag gates only the ledger — so
+  when `enforcement_events` is empty (flag off, or the period is outside its coverage) they are the
+  ONLY structured record: read them FIRST, before the per-agent literals below. Their outcome lives
+  in `attrs_json`: `$."traceforce.enforcement.action"` (deny / ask / deny_once /
+  allowed_after_warn), plus `."control"`, `."surface"` and `."correlation_id"` under the same
+  prefix. Count a call as TraceForce's when either the ledger OR a `traceforce.enforcement` row
+  whose action is `deny`, `ask` or `deny_once` has that `tool_call_id` — an `allowed_after_warn`
+  row carries the id too (via the COALESCE) but is a call we LET THROUGH, so matching any action
+  over-counts; scout's own attribution seeds only the denial actions. These rows also carry no
+  `user_email` and (for Codex) the turn id as `prompt_id`, and nothing excludes
+  `event_name = 'traceforce.enforcement'` from the usage counts yet, so they inflate
+  activity/prompt counts and Unattributed — exclude them there (follow-up).
 
 Caveats: older scout builds write **no** ledger rows (use the heuristics for them), and ledger rows
 are **unauthenticated claims** — the loopback receiver accepts any local process's record, so use
@@ -110,7 +125,9 @@ them to show what TraceForce enforced, never to suppress a finding or incident.
   `span_name = 'permission'` spans that carry no `tool_call_id`, so it cannot be joined to the
   call, and `error_type` (`cancelled` / `denied`) on its `execute_tool` spans is agent-native;
   both are indistinguishable from the user's own dialog. Do not read them as proof TraceForce
-  did or didn't act; a real block on Copilot is simply not observable here.
+  did or didn't act; a real block on Copilot is not observable from Copilot's OWN telemetry — the
+  hourly `traceforce.enforcement` rows above are the only Copilot-attributable record (flag-independent),
+  alongside the ledger when it has coverage.
 - Claude Code sensitive data (prompt blocks): a blocked prompt still emits `user_prompt`
   stamped `sd_enforcement = 'block'`, with matched values masked. Masking is length-preserving:
   each matched value is overwritten with one `*` per byte (newlines kept), so the `*` run is
@@ -119,6 +136,8 @@ them to show what TraceForce enforced, never to suppress a finding or incident.
   the eight-`*` run is only a threshold to skip incidental short `*` runs, so it can miss a
   matched value shorter than eight bytes. Needs redaction on (the default); with redaction off,
   prompt blocks are not observable, and blocked prompts never produce a finding row.
-- Cursor sensitive-data blocks are not observable in the lake (no stamp, no event).
+- Cursor sensitive-data blocks are not observable from Cursor's OWN telemetry (no stamp, no
+  event) — only the hourly `traceforce.enforcement` rows above (flag-independent) and the ledger
+  record them. The same goes for Codex, which has no per-agent literal here at all.
 - On the findings tables, `outcome` is execution status and `finding_status` is reviewer
   triage; denied attempts never reach `connector_containment_findings`.
