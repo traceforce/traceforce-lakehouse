@@ -54,12 +54,15 @@ the agent's own prompt). The `enforcement_events` ledger is the only reliable di
 - A TraceForce `ask` row **plus** a `source = 'hook'` reject on the same `tool_use_id` means a
   **user hook** denied what TraceForce only asked about.
 - The enforcement records also surface in `agent_events` as hourly `traceforce.enforcement` rows,
-  carrying the call's `tool_call_id` for **all four agents**. The hook emits the id as raw
-  `tool_use_id` (it skips the transform that maps native events onto `gen_ai.tool.call.id`), so
-  `ingest_agent_events` now reads `tool_call_id` as `COALESCE(gen_ai.tool.call.id, tool_use_id)` —
-  native rows already have `gen_ai.tool.call.id` (no-op for them), and Claude/Codex/Cursor/Copilot
-  enforcement rows recover it from `tool_use_id`. (Only a prompt or @-file enforcement, which has no
-  tool call, stays NULL.) So count a call as TraceForce's when either the ledger OR a
+  carrying the call's `tool_call_id` for all four agents **when the hook callback supplies one**. The
+  hook emits the id as raw `tool_use_id` (it skips the transform that maps native events onto
+  `gen_ai.tool.call.id`), so `ingest_agent_events` now reads `tool_call_id` as
+  `COALESCE(gen_ai.tool.call.id, tool_use_id)` — native rows already have `gen_ai.tool.call.id`
+  (no-op for them), and enforcement rows recover it from `tool_use_id`. Rows can still be NULL: a
+  prompt or @-file enforcement has no tool call, and Cursor's file-read and MCP-execution callbacks
+  (and its shell callback before cursor-agent 2026.10.01) supply **no per-call id at all** —
+  `COALESCE` cannot recover an id absent from both attributes, so those tool-call denials cannot be
+  attributed via this hourly fallback either (see tables/enforcement_events.md on `tool_use_id`). So count a call as TraceForce's when either the ledger OR a
   `traceforce.enforcement` row has that `tool_call_id`. These rows also carry no `user_email` and (for
   Codex) the turn id as `prompt_id`, and nothing excludes `event_name = 'traceforce.enforcement'` from
   the usage counts yet, so they inflate activity/prompt counts and Unattributed — exclude them there
