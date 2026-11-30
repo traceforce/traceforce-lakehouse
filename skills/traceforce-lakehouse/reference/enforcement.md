@@ -28,11 +28,43 @@ prevention on its own: resolve it from `agent_events` on the same `tool_call_id`
 the `tool_decision` (accept = overridden; a reject is prevented UNLESS `source = 'hook'` — a
 user-installed hook denying what TraceForce only asked, see the ENG-1213 bullet below), Copilot on its `execute_tool` span (a
 clean span = overridden; `error_type` `denied`/`cancelled` = prevented — its permission span has no
-call id, so key on the `execute_tool` span). Unknown only until such a row joins. Scout mints a
-fresh `record_id` per PROCESS, so a double-registered hook (an exec-form and a shell-form copy of
-one `PreToolUse` for the same command) writes TWO `deny`/`ask` rows for ONE action; count prevention
-by distinct `(org_id, conversation_external_id, tool_use_id, control, surface, action)` when
-`tool_use_id` is present (the UI's `blockIdentity` dedup key), never by raw `record_id` row. It covers
+call id, so key on the `execute_tool` span). Unknown only until such a row joins.
+
+**Count ATTEMPTS — one blocked action = 1** (the incident-triage tile applies the same rule). Each
+file keeps its own ledger row (audit detail; each file's override pairs on its own `correlation_id`),
+but a count is per attempt:
+
+- A row's **attempt id** is `message_external_id` on a prompt surface (`prompt`, `prompt_file`) and
+  `tool_use_id` on a tool surface (`tool_call`, `file_read`).
+- Rows sharing a `correlation_id` are ONE attempt: fold them onto the smallest attempt id among them.
+  A prompt naming three flagged files writes three rows (one `correlation_id` per file) under one
+  message id; a warned call's same-turn retries share one `correlation_id` under new `tool_use_id`s.
+- Scout mints a fresh `record_id` per PROCESS, so a double-registered hook (an exec-form and a
+  shell-form copy of one `PreToolUse`) writes TWO rows for ONE call — they share the `tool_use_id`,
+  so they fold into one attempt too. Never count raw `record_id` rows.
+- An attempt counts as prevented when at least one of its rows is (a file the user let through
+  leaves the others prevented); a row with no correlation id and no attempt id counts by `record_id`.
+
+Over the counted rows only (prevented as above — never `allowed_after_warn`):
+
+```sql
+WITH counted AS (
+  SELECT *, CASE WHEN surface IN ('prompt', 'prompt_file') THEN message_external_id
+                 ELSE tool_use_id END AS attempt_id
+  FROM enforcement_events
+  WHERE /* deny, non-overridden deny_once, ask not approved — see above */ TRUE
+), keyed AS (
+  SELECT org_id, conversation_external_id,
+         COALESCE(CASE WHEN correlation_id IS NOT NULL
+                       THEN MIN(attempt_id) OVER (PARTITION BY org_id, correlation_id) END,
+                  attempt_id, correlation_id, record_id) AS attempt_key
+  FROM counted
+)
+SELECT COUNT(DISTINCT CONCAT(org_id, '|', conversation_external_id, '|', attempt_key)) AS prevented_attempts
+FROM keyed
+```
+
+It covers
 the hook-enforced agents (Claude Code, ChatGPT Codex, GitHub Copilot CLI, Cursor). The per-agent
 heuristics below remain the fallback for activity that predates the ledger (or a lakehouse where it
 is not yet populated), and for surfaces the hook does not cover — notably the Cowork inline proxy.
