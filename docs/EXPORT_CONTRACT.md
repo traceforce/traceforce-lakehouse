@@ -79,6 +79,8 @@ Decoded columns (`[]` = JSON text array):
 - `issue_types`: `entity_type`, `issue_detail`, `applicable_to`
 - `user_groups`: `user_group_source`
 - `user_group_members`, `idp_directory_users`: `state`
+- `enforcement_events`: `agent_type`, `control`, `surface`, `mode`, `action`,
+  `risky_action_subcategory`, `sensitive_data_category`
 
 `mcp_categories.resource_type` uses an explicit `ISSUE_DETAIL_MCP_RESOURCE_TYPE_` prefix, so it
 reads `public` / `internal_apps`.
@@ -89,8 +91,8 @@ through `mcp_catalog` / `org_mcp_catalog`. The same holds for `bridge_proxy_serv
 
 Enum keys inside JSON columns are decoded the same way (`k[]` = every element of array `k`):
 
-- `customer_storage.provider` on the three findings tables, `agent_conversations` and
-  `agent_conversation_files`; `conversation_storage.provider` on the three findings tables
+- `customer_storage.provider` on the three findings tables, `agent_conversations`,
+  `agent_conversation_files` and `enforcement_events`; `conversation_storage.provider` on the three findings tables
 - `agent_accounts`: `metadata.source_deployment_type`; `security_settings.training_data_usage`,
   `.mfa`, `.location_sharing`, `.remote_browser_data`, `.conversation_storage`
 - `mcp_server_instances`: `metadata.config_type`, `.agent_identity`, `.agent_deployment`;
@@ -131,6 +133,7 @@ mismatch fails the run for that table and is reported to TraceForce; the previou
 | MCP | mcp_server_instances, mcp_server_agent_instances, mcp_servers, mcp_catalog (global), org_mcp_catalog, mcp_categories (global) |
 | Issues | agent_issues, mcp_server_issues, issue_type_controls, issue_types (global) |
 | User groups + IdP | user_groups, user_group_members, user_group_devices, idp_directory_users |
+| Enforcement | enforcement_events (append-only audit ledger, ENG-654) |
 
 Deferred: policies + their lookup chain, orgs, idp_integrations.
 

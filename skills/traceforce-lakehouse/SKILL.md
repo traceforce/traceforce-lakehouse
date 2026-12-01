@@ -190,7 +190,9 @@ example SQL is Athena/Trino. Translate to Databricks SQL:
 - `reference/joins.md`: the joins that are not obvious from the schema.
 - `reference/identity.md`: attributing an event or finding to a person, device, account and OS user; why an agent's plan is unknown.
 - `reference/redaction.md`: what the stored content columns hold, and where the matched value lives.
-- `reference/enforcement.md`: telling an actual block/reject from a warn, per agent.
+- `reference/enforcement.md`: what TraceForce prevented (the `enforcement_events` ledger: the
+  prevented / pending rule and the per-attempt count, with SQL), and the per-agent fallback for
+  activity the ledger does not cover.
 
 ## Containment findings
 
@@ -213,6 +215,7 @@ covers flagged operations.
   external id; findings without a matching conversation exist.
 - Copilot tool calls: `tool_call_id` and `tool_name` come from the span; count
   `signal = 'span' AND operation = 'execute_tool'` rows if `tool_call_id` is NULL.
-- Block vs warn per agent: `reference/enforcement.md`.
+- What TraceForce prevented, and block vs warn: the `enforcement_events` ledger,
+  `reference/enforcement.md` (counted per attempt; partial before the ledger's coverage).
 - A chat attachment is a `user_attachment` row. Its text, if any, is in `content_input`; images
   and other binary files have only their name, type and size (`attrs_json`).
