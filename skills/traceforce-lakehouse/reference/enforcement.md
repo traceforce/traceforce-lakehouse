@@ -7,7 +7,8 @@ from the agent_events logs per agent using the literals further down; that path 
 fallback, not the primary answer.
 
 **Authoritative source (ENG-654): the `enforcement_events` table.** Scout's hook now records what
-it enforced — block/warn × deny/ask/deny_once/allowed_after_warn, per control and surface — as a
+it enforced — block/warn × deny/ask/deny_once/allowed_after_warn, per control and surface, plus
+the user's approval of an ask (`ask_approved`, written by the collector) — as a
 structured, append-only ledger, mirrored to the lakehouse as `enforcement_events` (see
 `tables/enforcement_events.md`). Prefer it for "what did TraceForce prevent" — **when it has
 coverage**: the ledger is feature-flagged (`enable_enforcement_events`, default OFF) and newer than
@@ -31,14 +32,21 @@ What counts as **prevented** (the incident-triage tile applies the same rule):
   the same `correlation_id` on a warn and its later override, so an overridden warn is not a
   prevention.
 - `ask` — the agent's own approval dialog. It counts as prevented **unless there is proof the user
-  approved it**, from `agent_events` on the same session and `tool_call_id`: Claude-family on the
-  `tool_decision` (`decision = 'accept'` = approved), Copilot on its `execute_tool` span (a clean
-  span = approved; `error_type` `denied`/`cancelled` = refused — its permission span has no call id,
-  so key on the `execute_tool` span). An unanswered or unresolved ask stays prevented. One
+  approved it**: an `ask_approved` row in the ledger on the same session, `tool_use_id` and
+  `agent_type` (newer scout records it, ENG-1179), or, for asks from older collectors, `agent_events`
+  on the same session and `tool_call_id`: Claude-family on the `tool_decision`
+  (`decision = 'accept'` = approved), Copilot on its `execute_tool` span (a clean span = approved;
+  `error_type` `denied`/`cancelled` = refused — its permission span has no call id, so key on the
+  `execute_tool` span). Check both: a newer collector's approval is in the ledger, an older one's
+  only in `agent_events`. An unanswered or unresolved ask stays prevented. One
   exception: a `tool_decision` reject whose `json_extract_scalar(attrs_json, '$.source') = 'hook'`
   is a user-installed hook refusing what TraceForce only asked (see ENG-1213 below) — the user's
   prevention, not TraceForce's, so it is not counted.
 - `allowed_after_warn` — never (the user went ahead).
+- `ask_approved` — never: it is not an attempt but the approval of an `ask` (see above). The
+  collector writes it only for an ask TraceForce raised, from the agent's own telemetry (a Claude
+  Code `tool_decision` accept, or the Copilot `execute_tool` span of the call ending without a
+  `denied`/`cancelled` error). A declined or unanswered ask has no such row.
 - **Pending:** a `deny_once` or `ask` not yet resolved as above, detected less than 60 minutes (the
   deny-once window) before the ledger's newest row `MAX(created_at)`, may still get its override in
   the next export, so it is pending, not prevented. The recipe below reports pending separately.
@@ -83,7 +91,12 @@ overridden AS (
   SELECT DISTINCT org_id, correlation_id FROM enforcement_events
   WHERE action = 'allowed_after_warn' AND NULLIF(correlation_id, '') IS NOT NULL
 ),
--- An ask is resolved from the agent's own telemetry on the same call: approved (Claude accept, or a
+-- An ask the user approved, recorded in the ledger by newer collectors (ENG-1179).
+ledger_approved AS (
+  SELECT DISTINCT org_id, conversation_external_id, tool_use_id, agent_type FROM enforcement_events
+  WHERE action = 'ask_approved' AND NULLIF(tool_use_id, '') IS NOT NULL
+),
+-- Asks from older collectors are resolved from the agent's own telemetry on the same call: approved (Claude accept, or a
 -- clean Copilot execute_tool span), or refused by a user-installed hook (Claude reject, source hook).
 ask_outcome AS (
   SELECT session_id, tool_call_id, agent_type,
@@ -109,9 +122,12 @@ counted AS (
   LEFT JOIN overridden o ON o.org_id = ev.org_id AND o.correlation_id = ev.corr
   LEFT JOIN ask_outcome a ON ev.action = 'ask' AND a.session_id = ev.conversation_external_id
        AND a.tool_call_id = ev.tool_use_id AND a.agent_type = ev.agent_type
+  LEFT JOIN ledger_approved la ON ev.action = 'ask' AND la.org_id = ev.org_id
+       AND la.conversation_external_id = ev.conversation_external_id
+       AND la.tool_use_id = ev.tool_use_id AND la.agent_type = ev.agent_type
   WHERE ev.action = 'deny'
      OR (ev.action = 'deny_once' AND o.correlation_id IS NULL)
-     OR (ev.action = 'ask' AND COALESCE(a.approved, 0) = 0 AND COALESCE(a.user_hook, 0) = 0)
+     OR (ev.action = 'ask' AND la.tool_use_id IS NULL AND COALESCE(a.approved, 0) = 0 AND COALESCE(a.user_hook, 0) = 0)
 ),
 keyed AS (
   SELECT counted.*,
@@ -212,7 +228,8 @@ the callbacks that supply no per-call id):
   Unattributed counts. The ledger is the only structured record of what TraceForce enforced; when
   it has no coverage (flag off, or a period outside its bounds), the per-agent literals below are
   all that is left — partial by nature. Count a call as TraceForce's only on a ledger row whose
-  action is `deny`, `ask` or `deny_once` (an `allowed_after_warn` row is a call we LET THROUGH).
+  action is `deny`, `ask` or `deny_once` (an `allowed_after_warn` row is a call we LET THROUGH, an
+  `ask_approved` row an ask the user approved).
   A prompt or @-file enforcement has no tool call, and Cursor's file-read and MCP-execution
   callbacks (and its shell callback before cursor-agent 2026.10.01) supply no per-call id, so
   those ledger rows cannot be joined to `agent_events` on `tool_call_id`.
