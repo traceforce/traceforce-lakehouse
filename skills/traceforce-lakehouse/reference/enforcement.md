@@ -32,8 +32,8 @@ What counts as **prevented** (the incident-triage tile applies the same rule):
   the same `correlation_id` on a warn and its later override, so an overridden warn is not a
   prevention.
 - `ask` — the agent's own approval dialog. It counts as prevented **unless there is proof the user
-  approved it**: an `ask_approved` row in the ledger on the same session, `tool_use_id` and
-  `agent_type` (newer scout records it, ENG-1179), or, for asks from older collectors, `agent_events`
+  approved it**: an `ask_approved` row in the ledger on the same session, `tool_use_id`,
+  `agent_type` and device (or where either device is unknown; newer scout records it, ENG-1179), or, for asks from older collectors, `agent_events`
   on the same session and `tool_call_id`: Claude-family on the `tool_decision`
   (`decision = 'accept'` = approved), Copilot on its `execute_tool` span (a clean span = approved;
   `error_type` `denied`/`cancelled` = refused — its permission span has no call id, so key on the
@@ -93,7 +93,7 @@ overridden AS (
 ),
 -- An ask the user approved, recorded in the ledger by newer collectors (ENG-1179).
 ledger_approved AS (
-  SELECT DISTINCT org_id, conversation_external_id, tool_use_id, agent_type FROM enforcement_events
+  SELECT DISTINCT org_id, conversation_external_id, tool_use_id, agent_type, device_id FROM enforcement_events
   WHERE action = 'ask_approved' AND NULLIF(tool_use_id, '') IS NOT NULL
 ),
 -- Asks from older collectors are resolved from the agent's own telemetry on the same call: approved (Claude accept, or a
@@ -125,6 +125,7 @@ counted AS (
   LEFT JOIN ledger_approved la ON ev.action = 'ask' AND la.org_id = ev.org_id
        AND la.conversation_external_id = ev.conversation_external_id
        AND la.tool_use_id = ev.tool_use_id AND la.agent_type = ev.agent_type
+       AND (la.device_id IS NULL OR ev.device_id IS NULL OR la.device_id = ev.device_id)
   WHERE ev.action = 'deny'
      OR (ev.action = 'deny_once' AND o.correlation_id IS NULL)
      OR (ev.action = 'ask' AND la.tool_use_id IS NULL AND COALESCE(a.approved, 0) = 0 AND COALESCE(a.user_hook, 0) = 0)
