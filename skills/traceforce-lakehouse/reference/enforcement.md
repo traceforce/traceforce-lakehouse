@@ -55,7 +55,9 @@ What counts as **prevented** (the incident-triage tile applies the same rule):
 file's override pairs on its own `correlation_id`), but a count is per attempt:
 
 - A row's **attempt id** is `message_external_id` on a prompt surface (`prompt`, `prompt_file`) and
-  `tool_use_id` on a tool surface (`tool_call`, `file_read`), within its session.
+  `tool_use_id` on a tool surface (`tool_call`, `file_read`), within its session on one device and
+  agent: call and message ids repeat across devices and agents, so key on `agent_type`,
+  `device_id` and the session together.
 - Rows that share an attempt id **or** a `correlation_id` are ONE attempt, transitively (connected
   components over both kinds of id): a prompt naming three flagged files writes three rows (one
   `correlation_id` per file) under one message id; a warned call's same-turn retries share one
@@ -133,7 +135,8 @@ counted AS (
 keyed AS (
   SELECT counted.*,
          CASE WHEN NULLIF(attempt_id, '') IS NOT NULL
-              THEN concat('a|', org_id, '|', conversation_external_id, '|', attempt_id) END AS own_key,
+              THEN concat('a|', org_id, '|', agent_type, '|', COALESCE(device_id, ''), '|',
+                          conversation_external_id, '|', attempt_id) END AS own_key,
          CASE WHEN corr IS NOT NULL THEN concat('c|', org_id, '|', corr) END AS corr_key
   FROM counted
 ),
@@ -162,7 +165,7 @@ l4 AS (SELECT node, MIN(lbl) AS lbl FROM (SELECT node, lbl FROM l3 UNION ALL
 -- fire land within 3 seconds, so cluster them on the tile's id-less identity and time.
 idless AS (
   SELECT final, detected_at,
-         concat('t|', org_id, '|', conversation_external_id, '|',
+         concat('t|', org_id, '|', agent_type, '|', COALESCE(device_id, ''), '|', conversation_external_id, '|',
                 CASE WHEN control = 'sensitive_data' THEN 'sensitive_data' ELSE 'risky_action' END, '|',
                 CASE WHEN surface IN ('prompt', 'prompt_file') THEN 'prompt' ELSE 'tool_call' END, '|',
                 CASE WHEN surface IN ('prompt', 'prompt_file') THEN 'prompt with sensitive data'
