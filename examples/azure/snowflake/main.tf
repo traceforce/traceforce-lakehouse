@@ -44,7 +44,7 @@ provider "azuread" {
 provider "snowflake" {
   organization_name = "acmeorg"        # Snowsight account selector, top-left
   account_name      = "acmeaccount"    # the account name, not the account locator
-  user              = "acmedeployuser" # the Snowflake user Terraform authenticates as
+  user              = "acmedeployuser" # the Snowflake user Terraform authenticates as; needs a default warehouse (README)
   role              = "ACCOUNTADMIN"   # the module creates a resource monitor, integrations and an external volume, which only this role can
   authenticator     = "SNOWFLAKE_JWT"  # key-pair auth; this module always uses it, not a choice
 

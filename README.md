@@ -413,6 +413,17 @@ APIs — in practice **project Owner**.
   provider block as the snippet below does (resource monitors, integrations and external volumes
   need it). Deploying reads `SNOWFLAKE_PRIVATE_KEY` from the environment; the organization,
   account and user are plain provider arguments in the snippet.
+- **That user has a default warehouse**: any existing warehouse it can use. Creating the Iceberg
+  tables (and the grant that lets the failure alert read Task history) needs one in Terraform's
+  own session, before the module's warehouse exists. It's used for seconds; everything afterwards
+  runs on the module's warehouse, `traceforce_lakehouse`. Check with `DESC USER <deploy user>`
+  (`DEFAULT_WAREHOUSE`); a trial account's first admin user has `COMPUTE_WH`. To set one:
+
+  ```sql
+  ALTER USER acmedeployuser SET DEFAULT_WAREHOUSE = COMPUTE_WH;
+  ```
+
+  Or name an existing warehouse in the provider block instead (`warehouse = "COMPUTE_WH"`).
 - The Azure CLI signed in (`az login`) as an identity that can create a storage account and role
   assignments in the logs resource group — **Owner**, or **User Access Administrator** +
   **Storage Account Contributor** on that group (the module creates its own storage account
@@ -475,7 +486,7 @@ APIs — in practice **project Owner**.
    provider "snowflake" {
      organization_name = "acmeorg"        # Snowsight account selector, top-left
      account_name      = "acmeaccount"    # the account name, not the account locator
-     user              = "acmedeployuser" # the Snowflake user Terraform authenticates as
+     user              = "acmedeployuser" # the Snowflake user Terraform authenticates as; needs a default warehouse (above)
      role              = "ACCOUNTADMIN"   # the module creates a resource monitor, integrations and an external volume, which only this role can
      authenticator     = "SNOWFLAKE_JWT"  # key-pair auth; this module always uses it, not a choice
 
@@ -534,6 +545,11 @@ APIs — in practice **project Owner**.
    it stops on the same consent error right after you consented, don't consent again: Azure can
    take an hour or longer to create Snowflake's service principal. Wait an hour or two, then
    re-run `terraform apply`.
+
+   A different error, before the consent one: `Terraform's Snowflake session has no warehouse`
+   means the deploy user has no default warehouse (Before you start). It isn't a consent problem.
+   Set one (`ALTER USER <deploy user> SET DEFAULT_WAREHOUSE = <an existing warehouse>;`) and run
+   `terraform apply` again; it continues where it stopped.
 
 4. Grant query access. Querying should use a dedicated read-only user, not the user you
    deployed with (in practice `ACCOUNTADMIN`): handing a coding agent a key that broad is

@@ -13,6 +13,8 @@ resource "snowflake_schema" "lakehouse" {
 # Creating this is what makes Snowflake generate the service principal and the admin-consent URL
 # that role_assignments.tf depends on.
 resource "snowflake_external_volume" "lakehouse" {
+  depends_on = [snowflake_execute.session_warehouse] # checks.tf: fail fast
+
   name = local.database_name
 
   storage_location {

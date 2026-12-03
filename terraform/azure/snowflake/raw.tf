@@ -10,6 +10,7 @@ locals {
 # A stage authenticates through a STORAGE INTEGRATION; the external volume cannot serve it.
 # Scoped to the raw container only, so it grants nothing on the Iceberg side.
 resource "snowflake_storage_integration_azure" "raw" {
+  depends_on                = [snowflake_execute.session_warehouse] # checks.tf: fail fast
   name                      = "traceforce_lakehouse_raw"
   storage_allowed_locations = [local.container_root]
   azure_tenant_id           = data.azuread_client_config.current.tenant_id
