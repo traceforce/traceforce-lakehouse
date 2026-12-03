@@ -98,7 +98,7 @@ IAM resources in that account; deploy in the bucket's region.
    }
 
    module "traceforce_lakehouse" {
-     source      = "github.com/traceforce/traceforce-lakehouse//terraform/aws/athena?ref=1.10.0"
+     source      = "github.com/traceforce/traceforce-lakehouse//terraform/aws/athena?ref=1.11.0"
      logs_bucket = "acme-traceforce-logs"
      logs_prefix = "traceforce" # "" if TraceForce writes at the bucket root
 
@@ -233,7 +233,7 @@ Snowflake, `alarm_notification_email`), `create_glue_integration` (no Glue), and
    }
 
    module "traceforce_lakehouse" {
-     source      = "github.com/traceforce/traceforce-lakehouse//terraform/aws/snowflake?ref=1.10.0"
+     source      = "github.com/traceforce/traceforce-lakehouse//terraform/aws/snowflake?ref=1.11.0"
      logs_bucket = "acme-traceforce-logs"
      logs_prefix = "traceforce" # "" if TraceForce writes at the bucket root
 
@@ -379,7 +379,7 @@ APIs — in practice **project Owner**.
    }
 
    module "traceforce_lakehouse" {
-     source      = "github.com/traceforce/traceforce-lakehouse//terraform/gcp?ref=1.10.0"
+     source      = "github.com/traceforce/traceforce-lakehouse//terraform/gcp?ref=1.11.0"
      logs_bucket = "acme-traceforce-logs"
      logs_prefix = "traceforce" # "" if TraceForce writes at the bucket root
 
@@ -505,7 +505,7 @@ APIs — in practice **project Owner**.
    }
 
    module "traceforce_lakehouse" {
-     source = "github.com/traceforce/traceforce-lakehouse//terraform/azure/snowflake?ref=1.10.0"
+     source = "github.com/traceforce/traceforce-lakehouse//terraform/azure/snowflake?ref=1.11.0"
 
      # Must be globally unique across all of Azure (storage account names share one namespace
      # account-wide) and stable for the life of the deployment: changing it later destroys and
@@ -622,13 +622,15 @@ APIs — in practice **project Owner**.
 
 The first load runs within the hour and covers the last few days.
 
-**Upgrading from 1.9.0 or earlier:** the module now builds its Snowflake objects with the same
+**Upgrading from 1.10.0 or earlier:** the module now builds its Snowflake objects with the same
 shared code as AWS (Snowflake). Bump `?ref=` and run `terraform init -upgrade`; your root
-configuration needs no other change. `terraform plan` moves the existing Snowflake objects to new
-addresses (`has moved to module.core…`) and adds three small helper resources (a deploy-warehouse
-check and two readiness markers), with nothing changed, replaced or destroyed. Don't go back to
-1.9.0 or earlier afterwards: those versions don't know the new addresses and would destroy and
-recreate the tables, deleting their data.
+configuration needs no other change. From 1.10.0, `terraform plan` moves the existing Snowflake
+objects to new addresses (`has moved to module.core…`) and adds three small helper resources (a
+deploy-warehouse check and two readiness markers), with nothing changed, replaced or destroyed.
+From 1.9.0 or earlier, the plan also includes 1.10.0's own change: it replaces the
+`mcp_server_instances` mirror table (a new column), which the next daily mirror run refills.
+Don't go back to 1.10.0 or earlier afterwards: those versions don't know the new addresses and
+would destroy and recreate the tables, deleting their data.
 
 </details>
 
@@ -708,7 +710,7 @@ recreate the tables, deleting their data.
    }
 
    module "traceforce_lakehouse" {
-     source = "github.com/traceforce/traceforce-lakehouse//terraform/azure/databricks?ref=1.10.0"
+     source = "github.com/traceforce/traceforce-lakehouse//terraform/azure/databricks?ref=1.11.0"
 
      # Must be globally unique across all of Azure (storage account names share one namespace
      # account-wide) and stable for the life of the deployment: changing it later destroys and

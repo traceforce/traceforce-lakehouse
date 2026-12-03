@@ -13,7 +13,7 @@ provider "aws" {
 }
 
 module "traceforce_lakehouse" {
-  source      = "../../../terraform/aws/athena" # customers: github.com/traceforce/traceforce-lakehouse//terraform/aws/athena?ref=1.10.0
+  source      = "../../../terraform/aws/athena" # customers: github.com/traceforce/traceforce-lakehouse//terraform/aws/athena?ref=1.11.0
   logs_bucket = "acme-traceforce-logs"
   logs_prefix = "traceforce"
 }
