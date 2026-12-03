@@ -468,6 +468,7 @@
       "metadata:string",
       "security_findings:string",
       "tools:string",
+      "found_via:string",
       "created_at:timestamp",
       "updated_at:timestamp",
       "last_seen_at:timestamp",
