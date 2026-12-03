@@ -299,15 +299,17 @@ try:
         time.sleep(delay)
         delay = min(delay * 2, 1.0)
     cur.get_results_from_sfqid(qid)
-    columns = [c[0] for c in cur.description]
 
     # fetchmany bounds the download (one extra row detects truncation); rowcount gives the true total.
+    # Fetch before reading the columns: after get_results_from_sfqid the connector fills in
+    # description only on the first fetch.
     if max_rows == 0:
         rows = cur.fetchall()
         total = len(rows)
     else:
         rows = cur.fetchmany(max_rows + 1)
         total = cur.rowcount
+    columns = [c[0] for c in cur.description]
 except KeyboardInterrupt:
     signal.signal(signal.SIGINT, signal.SIG_IGN)  # finish the cancel even if signalled again
     signal.signal(signal.SIGTERM, signal.SIG_IGN)

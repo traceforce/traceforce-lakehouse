@@ -28,14 +28,22 @@ class Cursor:
         self.sfqid = QID
 
     def get_results_from_sfqid(self, qid):
-        self.description = [("A",), ("B",)]
-        self._rows = [(1, "x"), (2, "y")]
-        self.rowcount = 2
+        # Like the real connector: the result (and description, rowcount) arrives on the first fetch.
+        self._pending = True
+
+    def _ready(self):
+        if getattr(self, "_pending", False):
+            self._pending = False
+            self.description = [("A",), ("B",)]
+            self._rows = [(1, "x"), (2, "y")]
+            self.rowcount = 2
 
     def fetchmany(self, n):
+        self._ready()
         return self._rows[:n]
 
     def fetchall(self):
+        self._ready()
         return self._rows
 
 
