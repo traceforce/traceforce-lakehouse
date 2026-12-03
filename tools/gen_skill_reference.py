@@ -73,9 +73,8 @@ COMMON = {
 # Link lifecycle, shared by agent_instances_accounts and mcp_server_agent_instances.
 LINK_LAST_SEEN = ("Most recent scan that reported this link (UTC); older than the install's last_seen_at = "
                   "not in the install's latest scan. Links not reported since the column was added (2026-11-05 or shortly after) carry that one backfill timestamp, not their real last report.")
-LINK_DELETED = ("Soft delete. NULL = live. Set when a scan shows the install, MCP server or sign-in is gone, "
-                "or after 7 days of scans that no longer report the link. A later report clears it. "
-                "Also set when its device (or sandbox) is deleted.")
+LINK_DELETED = ("Soft delete. NULL = live. Set once the link is gone (a scan shows it removed, or it stops being "
+                "reported). A later report clears it. Also set when its device (or sandbox) is deleted.")
 TABLES = {
     "devices": dict(
         purpose="One row per device TraceForce has seen (laptops, workstations).",
