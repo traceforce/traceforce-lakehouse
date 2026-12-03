@@ -99,8 +99,9 @@ ledger_approved AS (
   SELECT DISTINCT org_id, conversation_external_id, tool_use_id, agent_type, device_id FROM enforcement_events
   WHERE action = 'ask_approved' AND NULLIF(tool_use_id, '') IS NOT NULL
 ),
--- The telemetry's device, as devices.id: by device_uuid first, else by serial (reference/identity.md). A uuid
--- or serial held by more than one device row (a shared Windows placeholder serial) resolves to no device.
+-- The telemetry's device, as devices.id: by device_uuid when the row has one, else by serial (reference/identity.md).
+-- A uuid with no single device row stays unresolved (never falls back to the serial), and so does a serial held by
+-- more than one device row (a shared Windows placeholder serial).
 dev_by_uuid AS (
   SELECT device_uuid, MIN(id) AS id FROM devices
   WHERE NULLIF(device_uuid, '') IS NOT NULL GROUP BY device_uuid HAVING COUNT(*) = 1
@@ -123,7 +124,7 @@ ask_outcome AS (
                   THEN 1 ELSE 0 END) AS user_hook
   FROM agent_events ae
   LEFT JOIN dev_by_uuid du ON du.device_uuid = ae.device_uuid
-  LEFT JOIN dev_by_serial ds ON du.id IS NULL AND ds.device_native_id = ae.device_native_id
+  LEFT JOIN dev_by_serial ds ON NULLIF(ae.device_uuid, '') IS NULL AND ds.device_native_id = ae.device_native_id
   WHERE tool_call_id IN (SELECT tool_use_id FROM ev WHERE action = 'ask')
   GROUP BY session_id, tool_call_id, agent_type, COALESCE(du.id, ds.id)
 ),
