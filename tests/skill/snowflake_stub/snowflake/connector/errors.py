@@ -4,5 +4,13 @@ class Error(Exception):
         self.errno = errno
 
 
-class ProgrammingError(Error):
+class DatabaseError(Error):
+    pass
+
+
+class OperationalError(DatabaseError):
+    pass
+
+
+class ProgrammingError(DatabaseError):
     pass

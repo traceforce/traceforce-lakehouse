@@ -1,6 +1,15 @@
 """Stand-in for snowflake-connector-python, for tests/skill/test_snowflake_query.sh. Behaviour is
-set by STUB_MODE (ok, slow, fail); every call that matters is appended to $STUB_LOG."""
+set by STUB_MODE; every call that matters is appended to $STUB_LOG.
+
+  ok           the query finishes at once with two rows
+  slow         the query never finishes
+  slowsubmit   submitting takes 2 s (Snowflake has accepted it before its id is back), then slow
+  hangcancel   slow, and cancelling hangs (Snowflake unreachable)
+  pollerror    the status check fails with a network error, without a result
+  fail         the query fails (a SQL error)
+"""
 import os
+import time
 
 from . import errors  # noqa: F401
 
@@ -19,31 +28,28 @@ class Cursor:
 
     def execute(self, sql, num_statements=None):
         log(f"EXECUTE {sql}")
-        if sql.startswith("SELECT SYSTEM$CANCEL_QUERY"):
-            self._rows = [("query cancelled",)]
+        if sql.startswith("SELECT SYSTEM$CANCEL_QUERY") and MODE == "hangcancel":
+            time.sleep(60)
         return self
 
     def execute_async(self, sql, num_statements=None):
         log(f"ASYNC n={num_statements} {sql}")
+        if MODE == "slowsubmit":
+            log("SUBMITTING")
+            time.sleep(2)
         self.sfqid = QID
 
-    def get_results_from_sfqid(self, qid):
-        # Like the real connector: the result (and description, rowcount) arrives on the first fetch.
-        self._pending = True
-
-    def _ready(self):
-        if getattr(self, "_pending", False):
-            self._pending = False
-            self.description = [("A",), ("B",)]
-            self._rows = [(1, "x"), (2, "y")]
-            self.rowcount = 2
+    def query_result(self, qid):
+        # The original result, fetched by id, as the real connector does.
+        self.description = [("A",), ("B",)]
+        self._rows = [(1, "x"), (2, "y")]
+        self.rowcount = 2
+        return self
 
     def fetchmany(self, n):
-        self._ready()
         return self._rows[:n]
 
     def fetchall(self):
-        self._ready()
         return self._rows
 
 
@@ -52,9 +58,12 @@ class Connection:
         return Cursor()
 
     def get_query_status_throw_if_error(self, qid):
+        log("POLL")
         if MODE == "fail":
             raise errors.ProgrammingError("000904: invalid identifier 'NOPE'", errno=904)
-        return "RUNNING" if MODE == "slow" else "SUCCESS"
+        if MODE == "pollerror":
+            raise errors.OperationalError("250003: failed to get a response from Snowflake", errno=250003)
+        return "SUCCESS" if MODE == "ok" else "RUNNING"
 
     def is_still_running(self, status):
         return status == "RUNNING"

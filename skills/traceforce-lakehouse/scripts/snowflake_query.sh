@@ -202,6 +202,7 @@ import csv
 import os
 import signal
 import sys
+import threading
 import time
 import warnings
 
@@ -210,11 +211,38 @@ import warnings
 warnings.filterwarnings("ignore", category=FutureWarning, module=r"snowflake\.")
 
 
+# Ctrl-C and TERM raise KeyboardInterrupt, except while the query is being submitted: Snowflake may
+# have accepted it before its id is back, so the first signal is noted and acted on once the id
+# arrives (a second one gives up waiting).
+submitting, pending = False, False
+
+
 def interrupted(*_):
+    global pending
+    if submitting and not pending:
+        pending = True
+        return
     raise KeyboardInterrupt
 
 
 signal.signal(signal.SIGTERM, interrupted)
+signal.signal(signal.SIGINT, interrupted)
+
+
+def within(seconds, fn):
+    """Run fn with a deadline: the connector retries network calls without limit by default. True
+    when fn returned in time without raising."""
+    done = []
+    def run():
+        try:
+            fn()
+            done.append(True)
+        except Exception:  # noqa: BLE001 -- best effort; the caller reports
+            pass
+    t = threading.Thread(target=run, daemon=True)
+    t.start()
+    t.join(seconds)
+    return bool(done)
 
 import snowflake.connector
 from snowflake.connector.config_manager import CONFIG_MANAGER
@@ -256,7 +284,14 @@ def load_der_key() -> bytes:
 # The role is named at connect time, quoted (the connector uppercases unquoted names), so a user
 # without the reader role is refused at sign-in. The warehouse is chosen below, as the reader alone.
 session = {"role": f'"{reader_role}"'}
-con, qid = None, None
+con, qid, finished = None, None, False
+
+
+def cancel():
+    """Best-effort cancel of the submitted query, within 10 s."""
+    return within(10, lambda: con.cursor().execute(f"SELECT SYSTEM$CANCEL_QUERY('{qid}')"))
+
+
 try:
     if have_env_creds:
         con = snowflake.connector.connect(
@@ -292,17 +327,25 @@ try:
     cur.execute(preamble, num_statements=preamble_statements)
     # Asynchronously, so the query id is known while it runs and an interrupt can cancel it.
     # num_statements=1: Snowflake rejects the request if $SQL holds more than one statement.
-    cur.execute_async(sql, num_statements=1)
-    qid = cur.sfqid
+    submitting = True
+    try:
+        cur.execute_async(sql, num_statements=1)
+        qid = cur.sfqid
+    finally:
+        submitting = False
+    if pending:
+        raise KeyboardInterrupt
     delay = 0.1
     while con.is_still_running(con.get_query_status_throw_if_error(qid)):
         time.sleep(delay)
         delay = min(delay * 2, 1.0)
-    cur.get_results_from_sfqid(qid)
+    finished = True
+    # The query's own result, in its own order. (get_results_from_sfqid re-reads it with RESULT_SCAN
+    # on older connectors, without ORDER BY, so a capped result could show the wrong rows.)
+    cur.query_result(qid)
 
     # fetchmany bounds the download (one extra row detects truncation); rowcount gives the true total.
-    # Fetch before reading the columns: after get_results_from_sfqid the connector fills in
-    # description only on the first fetch.
+    # The columns are read after the first fetch, when every connector version has filled them in.
     if max_rows == 0:
         rows = cur.fetchall()
         total = len(rows)
@@ -314,13 +357,14 @@ except KeyboardInterrupt:
     signal.signal(signal.SIGINT, signal.SIG_IGN)  # finish the cancel even if signalled again
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
     if qid is None:
-        print("interrupted before the query was submitted", file=sys.stderr)
+        print("interrupted before Snowflake returned a query id; if it was submitted, it may still run"
+              " until the statement timeout", file=sys.stderr)
+    elif cancel():
+        print(f"interrupted; query {qid} cancelled", file=sys.stderr)
     else:
-        try:
-            con.cursor().execute(f"SELECT SYSTEM$CANCEL_QUERY('{qid}')")
-            print(f"interrupted; query {qid} cancelled", file=sys.stderr)
-        except Exception as e:  # noqa: BLE001 -- report it, never mask the interrupt
-            print(f"interrupted; query {qid} could not be cancelled ({e}); it may still be running", file=sys.stderr)
+        print(f"interrupted; query {qid} could not be cancelled; it may still be running", file=sys.stderr)
+        sys.stderr.flush()
+        os._exit(130)  # skip closing the connection: Snowflake may be unreachable
     sys.exit(130)
 except (snowflake.connector.errors.Error, ValueError, TypeError) as e:
     # errno 8 is the statement-count mismatch: Snowflake rejected the request.
@@ -332,14 +376,16 @@ except (snowflake.connector.errors.Error, ValueError, TypeError) as e:
         )
         sys.exit(2)
     print(e, file=sys.stderr)
+    # A status check that failed without a result (network, session): don't leave the query
+    # running. A ProgrammingError is the query's own failure; nothing left to cancel.
+    if qid is not None and not finished and not isinstance(e, snowflake.connector.errors.ProgrammingError):
+        print(f"-- query {qid} cancelled" if cancel()
+              else f"-- query {qid} could not be cancelled; it may still be running", file=sys.stderr)
     sys.exit(1)
 finally:
-    # Closed explicitly: otherwise the connector warns about it on stderr at exit.
+    # Closed explicitly (otherwise the connector warns about it on stderr at exit), within a deadline.
     if con is not None:
-        try:
-            con.close()
-        except Exception:  # noqa: BLE001
-            pass
+        within(5, con.close)
 
 if not rows:
     print("-- 0 rows", file=sys.stderr)
@@ -366,9 +412,11 @@ if max_rows != 0 and total > max_rows:
 PY
 PY_PID=$!
 # A background job doesn't get Ctrl-C (bash ignores SIGINT for it), so both signals are passed on
-# as TERM. wait returns early when a trap runs; keep waiting for Python's own exit status.
-trap 'kill -TERM "$PY_PID" 2>/dev/null || true' INT TERM
+# as TERM. A trap makes wait return early (128+signal); wait again for Python's own exit status,
+# which bash keeps even after the process is gone.
+SIGNALLED=0
+trap 'SIGNALLED=1; kill -TERM "$PY_PID" 2>/dev/null || true' INT TERM
 set +e
 wait "$PY_PID"; RC=$?
-while kill -0 "$PY_PID" 2>/dev/null; do wait "$PY_PID"; RC=$?; done
+while (( SIGNALLED )); do SIGNALLED=0; wait "$PY_PID"; RC=$?; done
 exit "$RC"
