@@ -34,7 +34,8 @@ What counts as **prevented** (the incident-triage tile applies the same rule):
 - `ask` — the agent's own approval dialog. It counts as prevented **unless there is proof the user
   approved it**: an `ask_approved` row in the ledger on the same session, `tool_use_id`,
   `agent_type` and device (or where either device is unknown; newer scout records it, ENG-1179), or, for asks from older collectors, `agent_events`
-  on the same session and `tool_call_id`: Claude-family on the `tool_decision`
+  on the same session, `tool_call_id` and device (the telemetry's device resolved as
+  `reference/identity.md` says, `device_uuid` first; or where either device is unknown): Claude-family on the `tool_decision`
   (`decision = 'accept'` = approved), Copilot on its `execute_tool` span (a clean span = approved;
   `error_type` `denied`/`cancelled` = refused — its permission span has no call id, so key on the
   `execute_tool` span). Check both: a newer collector's approval is in the ledger, an older one's
@@ -98,10 +99,21 @@ ledger_approved AS (
   SELECT DISTINCT org_id, conversation_external_id, tool_use_id, agent_type, device_id FROM enforcement_events
   WHERE action = 'ask_approved' AND NULLIF(tool_use_id, '') IS NOT NULL
 ),
+-- The telemetry's device, as devices.id: by device_uuid first, else by serial (reference/identity.md). A uuid
+-- or serial held by more than one device row (a shared Windows placeholder serial) resolves to no device.
+dev_by_uuid AS (
+  SELECT device_uuid, MIN(id) AS id FROM devices
+  WHERE NULLIF(device_uuid, '') IS NOT NULL GROUP BY device_uuid HAVING COUNT(*) = 1
+),
+dev_by_serial AS (
+  SELECT device_native_id, MIN(id) AS id FROM devices
+  WHERE NULLIF(device_native_id, '') IS NOT NULL GROUP BY device_native_id HAVING COUNT(*) = 1
+),
 -- Asks from older collectors are resolved from the agent's own telemetry on the same call: approved (Claude accept, or a
--- clean Copilot execute_tool span), or refused by a user-installed hook (Claude reject, source hook).
+-- clean Copilot execute_tool span), or refused by a user-installed hook (Claude reject, source hook). Per device, so
+-- one device's answer never settles another device's ask that shares the session and call ids.
 ask_outcome AS (
-  SELECT session_id, tool_call_id, agent_type,
+  SELECT session_id, tool_call_id, agent_type, COALESCE(du.id, ds.id) AS device_id,
          MAX(CASE WHEN (event_name = 'tool_decision' AND decision = 'accept')
                     OR (agent = 'AGENT_IDENTITY_GITHUB_COPILOT' AND operation = 'execute_tool' AND signal = 'span'
                         AND COALESCE(error_type, '') NOT IN ('denied', 'cancelled'))
@@ -109,9 +121,21 @@ ask_outcome AS (
          MAX(CASE WHEN event_name = 'tool_decision' AND decision = 'reject'
                    AND json_extract_scalar(attrs_json, '$.source') = 'hook'
                   THEN 1 ELSE 0 END) AS user_hook
-  FROM agent_events
+  FROM agent_events ae
+  LEFT JOIN dev_by_uuid du ON du.device_uuid = ae.device_uuid
+  LEFT JOIN dev_by_serial ds ON du.id IS NULL AND ds.device_native_id = ae.device_native_id
   WHERE tool_call_id IN (SELECT tool_use_id FROM ev WHERE action = 'ask')
-  GROUP BY session_id, tool_call_id, agent_type
+  GROUP BY session_id, tool_call_id, agent_type, COALESCE(du.id, ds.id)
+),
+-- Each ask's telemetry answer, over the outcomes that can be its device's: the same device, or either side unknown
+-- (as the ledger match below). One row per ask, so several matching outcomes never duplicate it.
+ask_answer AS (
+  SELECT ev.id, MAX(a.approved) AS approved, MAX(a.user_hook) AS user_hook
+  FROM ev
+  JOIN ask_outcome a ON ev.action = 'ask' AND a.session_id = ev.conversation_external_id
+       AND a.tool_call_id = ev.tool_use_id AND a.agent_type = ev.agent_type
+       AND (a.device_id IS NULL OR ev.device_id IS NULL OR a.device_id = ev.device_id)
+  GROUP BY ev.id
 ),
 -- Counted rows: everything not let through. final = 0 marks a deny_once / ask still inside its
 -- 60-minute override window as of the newest exported row (pending).
@@ -122,8 +146,7 @@ counted AS (
               THEN 0 ELSE 1 END AS final
   FROM ev
   LEFT JOIN overridden o ON o.org_id = ev.org_id AND o.correlation_id = ev.corr
-  LEFT JOIN ask_outcome a ON ev.action = 'ask' AND a.session_id = ev.conversation_external_id
-       AND a.tool_call_id = ev.tool_use_id AND a.agent_type = ev.agent_type
+  LEFT JOIN ask_answer a ON a.id = ev.id
   LEFT JOIN ledger_approved la ON ev.action = 'ask' AND la.org_id = ev.org_id
        AND la.conversation_external_id = ev.conversation_external_id
        AND la.tool_use_id = ev.tool_use_id AND la.agent_type = ev.agent_type
