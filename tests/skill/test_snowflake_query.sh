@@ -83,6 +83,14 @@ else
 fi
 
 : > "$STUB_LOG"
+err="$(STUB_MODE=oddcancel run_signalled SIGTERM POLL "SELECT 1 AS a" 2>&1)"; code=$?
+if [[ $code -eq 130 && "$err" == *"could not be cancelled; it may still be running"* ]]; then
+  pass "a cancel answer Snowflake didn't confirm is reported as may still be running"
+else
+  fail "oddcancel -> exit $code: $err"
+fi
+
+: > "$STUB_LOG"
 err="$(STUB_MODE=pollerror "$SCRIPT" "SELECT 1 AS a" 2>&1 >/dev/null)"; code=$?
 if [[ $code -eq 1 && "$err" == *"failed to get a response"* && "$err" == *"-- query 01stub-query-id cancelled"* ]] \
    && log_has "SELECT SYSTEM\$CANCEL_QUERY('01stub-query-id')"; then

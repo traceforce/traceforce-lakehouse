@@ -10,6 +10,7 @@ set by STUB_MODE; every call that matters is appended to $STUB_LOG.
   pollbad      the status check fails with a ProgrammingError while the query still runs
   pollslow     pollerror, and the cancel takes 1 s (a signal can land during the recovery)
   fail         the query fails (a SQL error); the cancel answers that it is not running
+  oddcancel    slow, and the cancel's answer is unrecognized
 """
 import os
 import time
@@ -38,6 +39,7 @@ class Cursor:
                 time.sleep(1)
             # Like Snowflake: the answer is the result, even for a query that has already ended.
             self._rows = [("Identified SQL statement is not currently executing." if MODE == "fail"
+                           else "something else" if MODE == "oddcancel"
                            else f"query [{QID}] terminated.",)]
         return self
 

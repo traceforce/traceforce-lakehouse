@@ -302,22 +302,24 @@ con, qid, finished = None, None, False
 
 
 def cancel():
-    """Cancel the submitted query, within 10 s, and say what Snowflake answered: "cancelled" (it was
-    running), "ended" (Snowflake says it is not running: it had finished or failed), or None (no
-    answer, or another error: it may still be running)."""
+    """Cancel the submitted query, within 10 s, and say what Snowflake answered: "cancelled" (it
+    confirmed: "query [<id>] terminated."), "ended" (it says the query is not running: it had
+    finished or failed), or None (no answer, an error, or an answer it can't be sure of: the
+    query may still be running)."""
     outcome = []
 
     def run():
         # Snowflake answers in the result (seen live: a query that had already failed still returns
-        # a row, not an error); some versions raise instead. Either way the text says which.
+        # a row, not an error); some versions may raise instead. Either way the text says which.
         try:
             row = con.cursor().execute(f"SELECT SYSTEM$CANCEL_QUERY('{qid}')").fetchone()
-            answer = str(row[0] if row else "")
+            answer = str(row[0] if row else "").lower()
         except snowflake.connector.errors.Error as e:
-            answer = str(e)
-            if "not currently executing" not in answer.lower():
-                return
-        outcome.append("ended" if "not currently executing" in answer.lower() else "cancelled")
+            answer = str(e).lower()
+        if "not currently executing" in answer:
+            outcome.append("ended")
+        elif "terminated" in answer:
+            outcome.append("cancelled")
 
     within(10, run)
     return outcome[0] if outcome else None
