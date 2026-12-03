@@ -100,6 +100,14 @@ else
 fi
 
 : > "$STUB_LOG"
+err="$(STUB_MODE=pollslow run_signalled SIGTERM "EXECUTE SELECT SYSTEM\$CANCEL_QUERY('01stub-query-id')" "SELECT 1 AS a" 2>&1)"; code=$?
+if [[ $code -eq 130 && "$err" == *"failed to get a response"* && "$err" == *"-- query 01stub-query-id cancelled"* ]] && log_has "CLOSE"; then
+  pass "a signal during that recovery doesn't skip the cancel; exit 130"
+else
+  fail "pollslow -> exit $code: $err / $(tr '\n' '|' < "$STUB_LOG")"
+fi
+
+: > "$STUB_LOG"
 out="$(STUB_MODE=ok "$SCRIPT" "SELECT a, b FROM t" 2>/dev/null)"; code=$?
 if [[ $code -eq 0 && "$out" == $'A,B\n1,x\n2,y' ]] && log_has "ASYNC n=1 SELECT a, b FROM t" \
    && log_has "USE SECONDARY ROLES NONE" && log_has "CLOSE" && ! log_has "CANCEL"; then
@@ -110,8 +118,8 @@ fi
 
 : > "$STUB_LOG"
 err="$(STUB_MODE=fail "$SCRIPT" "SELECT nope FROM t" 2>&1 >/dev/null)"; code=$?
-if [[ $code -eq 1 && "$err" == *"invalid identifier"* && "$err" != *"cancelled"* ]] && log_has "CLOSE" && ! log_has "CANCEL"; then
-  pass "a failing query exits 1 with Snowflake's message, nothing to cancel, closes"
+if [[ $code -eq 1 && "$err" == "000904: invalid identifier 'NOPE'" ]] && log_has "CLOSE"; then
+  pass "a failing query exits 1 with only Snowflake's message (the cancel finds it ended), closes"
 else
   fail "fail -> exit $code: $err"
 fi

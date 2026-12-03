@@ -8,7 +8,8 @@ set by STUB_MODE; every call that matters is appended to $STUB_LOG.
   hangsubmit   submitting never returns (Snowflake unreachable)
   pollerror    the status check fails with a network error, without a result
   pollbad      the status check fails with a ProgrammingError while the query still runs
-  fail         the query fails (a SQL error)
+  pollslow     pollerror, and the cancel takes 1 s (a signal can land during the recovery)
+  fail         the query fails (a SQL error); cancelling it says it is not running
 """
 import os
 import time
@@ -30,8 +31,13 @@ class Cursor:
 
     def execute(self, sql, num_statements=None):
         log(f"EXECUTE {sql}")
-        if sql.startswith("SELECT SYSTEM$CANCEL_QUERY") and MODE == "hangcancel":
-            time.sleep(60)
+        if sql.startswith("SELECT SYSTEM$CANCEL_QUERY"):
+            if MODE == "hangcancel":
+                time.sleep(60)
+            if MODE == "pollslow":
+                time.sleep(1)
+            if MODE == "fail":
+                raise errors.ProgrammingError("000604 (57014): Identified SQL statement is not currently executing.", errno=604)
         return self
 
     def execute_async(self, sql, num_statements=None):
@@ -63,15 +69,11 @@ class Connection:
         log("POLL")
         if MODE == "fail":
             raise errors.ProgrammingError("000904: invalid identifier 'NOPE'", errno=904)
-        if MODE == "pollerror":
+        if MODE in ("pollerror", "pollslow"):
             raise errors.OperationalError("250003: failed to get a response from Snowflake", errno=250003)
         if MODE == "pollbad":
             raise errors.ProgrammingError("251012: no query status in the response", errno=251012)
         return "SUCCESS" if MODE == "ok" else "RUNNING"
-
-    def get_query_status(self, qid):
-        log("STATUS")
-        return {"fail": "FAILED_WITH_ERROR", "ok": "SUCCESS"}.get(MODE, "RUNNING")
 
     def is_still_running(self, status):
         return status == "RUNNING"
