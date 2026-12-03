@@ -34,6 +34,7 @@ Unique in the source (Iceberg does not enforce it; the mirror is keyed by `id`):
 | `metadata` | string | JSON text; detection details for filesystem MCPs: matched_pattern, auth_matched_pattern, config_type, uid, version, agent_identity (same labels as agent_type), agent_deployment. uid is the OS user key of the matched config: reference/identity.md. |
 | `security_findings` | string | JSON text; TraceForce's security observations for this instance. |
 | `tools` | string | JSON object: '{}' until tools are discovered; '{"tools": [...]}' once they are ('[]' when none). Elements (json_extract(tools, '$.tools')) carry name, description, tool_status ('enabled' / 'disabled'), hitl_setting ('allow_unsupervised' / 'always_ask' / 'blocked') and permission_type ('read' / 'write' / 'delete'); 'unknown' when unset. |
+| `found_via` | string | Which TraceForce collector found the server, as text ('filesystem_scan' = a device's config files, 'browser_agent_scan' = a browser connector, 'cloud_inventory' = a cloud connection, 'unspecified' = not labeled). |
 | `created_at` | timestamp | Row created (UTC). |
 | `updated_at` | timestamp | Row last updated (UTC). |
 | `last_seen_at` | timestamp | Most recent check-in that observed this row (UTC). |

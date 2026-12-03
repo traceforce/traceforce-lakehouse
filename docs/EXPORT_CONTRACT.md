@@ -70,7 +70,7 @@ Decoded columns (`[]` = JSON text array):
 - `mcp_catalog`: `source_type`, `execution_environment[]`, `authentication_methods[]`
 - `org_mcp_catalog`: `source_type`, `execution_environment[]`, `authentication_methods[]`
 - `mcp_server_instances`: `agent_type`, `transport_type`, `transport_security_type`,
-  `deployment_model`, `auth_type`, `distribution_channel`, `linked_plans[]`
+  `deployment_model`, `auth_type`, `distribution_channel`, `found_via`, `linked_plans[]`
 - `mcp_servers`: `distribution_channels[]`, `auth_types[]`, `sandbox_runtime_types[]`
 - `mcp_categories`: `resource_type`
 - `agents`: `agent_type`, `plan`, `deployment_types[]`, `sandbox_runtime_types[]`
