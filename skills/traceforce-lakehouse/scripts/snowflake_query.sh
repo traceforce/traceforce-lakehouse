@@ -212,15 +212,27 @@ warnings.filterwarnings("ignore", category=FutureWarning, module=r"snowflake\.")
 
 
 # Ctrl-C and TERM raise KeyboardInterrupt, except while the query is being submitted: Snowflake may
-# have accepted it before its id is back, so the first signal is noted and acted on once the id
-# arrives (a second one gives up waiting).
+# have accepted it before its id is back, so the signal is noted (repeats are ignored: a TERM to
+# the process group arrives directly and again through the bash wrapper) and acted on once the id
+# arrives, with a 10 s grace period in case it never does.
 submitting, pending = False, False
+
+
+def give_up_waiting_for_id():
+    time.sleep(10)
+    if submitting:
+        print("interrupted; Snowflake returned no query id within 10 s; the query may still run until"
+              " the statement timeout", file=sys.stderr)
+        sys.stderr.flush()
+        os._exit(130)
 
 
 def interrupted(*_):
     global pending
-    if submitting and not pending:
-        pending = True
+    if submitting:
+        if not pending:
+            pending = True
+            threading.Thread(target=give_up_waiting_for_id, daemon=True).start()
         return
     raise KeyboardInterrupt
 
@@ -290,6 +302,13 @@ con, qid, finished = None, None, False
 def cancel():
     """Best-effort cancel of the submitted query, within 10 s."""
     return within(10, lambda: con.cursor().execute(f"SELECT SYSTEM$CANCEL_QUERY('{qid}')"))
+
+
+def confirmed_ended():
+    """True only if Snowflake says, within 5 s, that the query is no longer running."""
+    status = []
+    within(5, lambda: status.append(con.get_query_status(qid)))
+    return bool(status) and not con.is_still_running(status[0])
 
 
 try:
@@ -376,9 +395,10 @@ except (snowflake.connector.errors.Error, ValueError, TypeError) as e:
         )
         sys.exit(2)
     print(e, file=sys.stderr)
-    # A status check that failed without a result (network, session): don't leave the query
-    # running. A ProgrammingError is the query's own failure; nothing left to cancel.
-    if qid is not None and not finished and not isinstance(e, snowflake.connector.errors.ProgrammingError):
+    # Don't leave the query running after a failed status check (network, session, or a response
+    # the connector couldn't read, which it also raises as ProgrammingError): cancel it unless
+    # Snowflake confirms it has ended, as it does when the query itself failed.
+    if qid is not None and not finished and not confirmed_ended():
         print(f"-- query {qid} cancelled" if cancel()
               else f"-- query {qid} could not be cancelled; it may still be running", file=sys.stderr)
     sys.exit(1)

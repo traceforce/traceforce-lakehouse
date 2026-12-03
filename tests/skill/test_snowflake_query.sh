@@ -34,7 +34,10 @@ while marker not in open(log).read().split("\n"):
         os.killpg(p.pid, signal.SIGKILL); p.wait()
         print(f"marker {marker} never appeared", file=sys.stderr); sys.exit(98)
     time.sleep(0.05)
-p.send_signal(getattr(signal, sig))
+for i, s in enumerate(sig.split(",")):  # e.g. SIGTERM,SIGTERM: a group TERM arrives directly and via bash
+    if i:
+        time.sleep(0.3)  # apart, or the OS merges the two into one pending signal
+    p.send_signal(getattr(signal, s))
 try:
     out, err = p.communicate(timeout=20)
 except subprocess.TimeoutExpired:
@@ -59,6 +62,16 @@ cancelled_ok() { # name mode signal marker
 cancelled_ok "SIGINT while running cancels the query and exits 130" slow SIGINT POLL
 cancelled_ok "SIGTERM while running cancels the query and exits 130" slow SIGTERM POLL
 cancelled_ok "SIGTERM during submission cancels once the id is back" slowsubmit SIGTERM SUBMITTING
+cancelled_ok "a repeated SIGTERM during submission still cancels" slowsubmit SIGTERM,SIGTERM SUBMITTING
+
+: > "$STUB_LOG"
+start=$SECONDS
+err="$(STUB_MODE=hangsubmit run_signalled SIGTERM SUBMITTING "SELECT 1 AS a" 2>&1)"; code=$?
+if [[ $code -eq 130 && "$err" == *"returned no query id within 10 s"* ]] && (( SECONDS - start < 15 )); then
+  pass "a submission that never returns an id gives up after its grace period, exit 130"
+else
+  fail "hangsubmit -> exit $code after $((SECONDS - start)) s: $err"
+fi
 
 : > "$STUB_LOG"
 start=$SECONDS
@@ -76,6 +89,14 @@ if [[ $code -eq 1 && "$err" == *"failed to get a response"* && "$err" == *"-- qu
   pass "a failed status check keeps its error and cancels the query"
 else
   fail "pollerror -> exit $code: $err"
+fi
+
+: > "$STUB_LOG"
+err="$(STUB_MODE=pollbad "$SCRIPT" "SELECT 1 AS a" 2>&1 >/dev/null)"; code=$?
+if [[ $code -eq 1 && "$err" == *"no query status"* && "$err" == *"-- query 01stub-query-id cancelled"* ]]; then
+  pass "a ProgrammingError while the query still runs keeps its error and cancels the query"
+else
+  fail "pollbad -> exit $code: $err"
 fi
 
 : > "$STUB_LOG"

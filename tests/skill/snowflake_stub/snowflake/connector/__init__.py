@@ -5,7 +5,9 @@ set by STUB_MODE; every call that matters is appended to $STUB_LOG.
   slow         the query never finishes
   slowsubmit   submitting takes 2 s (Snowflake has accepted it before its id is back), then slow
   hangcancel   slow, and cancelling hangs (Snowflake unreachable)
+  hangsubmit   submitting never returns (Snowflake unreachable)
   pollerror    the status check fails with a network error, without a result
+  pollbad      the status check fails with a ProgrammingError while the query still runs
   fail         the query fails (a SQL error)
 """
 import os
@@ -34,9 +36,9 @@ class Cursor:
 
     def execute_async(self, sql, num_statements=None):
         log(f"ASYNC n={num_statements} {sql}")
-        if MODE == "slowsubmit":
+        if MODE in ("slowsubmit", "hangsubmit"):
             log("SUBMITTING")
-            time.sleep(2)
+            time.sleep(2 if MODE == "slowsubmit" else 60)
         self.sfqid = QID
 
     def query_result(self, qid):
@@ -63,7 +65,13 @@ class Connection:
             raise errors.ProgrammingError("000904: invalid identifier 'NOPE'", errno=904)
         if MODE == "pollerror":
             raise errors.OperationalError("250003: failed to get a response from Snowflake", errno=250003)
+        if MODE == "pollbad":
+            raise errors.ProgrammingError("251012: no query status in the response", errno=251012)
         return "SUCCESS" if MODE == "ok" else "RUNNING"
+
+    def get_query_status(self, qid):
+        log("STATUS")
+        return {"fail": "FAILED_WITH_ERROR", "ok": "SUCCESS"}.get(MODE, "RUNNING")
 
     def is_still_running(self, status):
         return status == "RUNNING"
