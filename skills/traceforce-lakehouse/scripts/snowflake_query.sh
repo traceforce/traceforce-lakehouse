@@ -24,12 +24,12 @@
 #                                           300; 0 = 7 days, Snowflake's maximum, not unlimited)
 #
 # Output: CSV on stdout, "-- 0 rows" or a truncation note on stderr; exit 1 with Snowflake's
-# failure reason on stderr when the query fails.
+# failure reason on stderr when the query fails. Ctrl-C or a tool timeout cancels the running query
+# in Snowflake instead of leaving it running on the warehouse (exit 130).
 #
 # Read-only model: every query runs as traceforce_lakehouse_reader with SECONDARY ROLES NONE, so
-# a connecting user's broader roles do not leak through. The preamble and the query are
-# submitted as one request with the exact statement count, so Snowflake's own parser rejects a
-# smuggled extra statement. The forms that could re-enable a broader role inside one parsed
+# a connecting user's broader roles do not leak through. The query is submitted with an exact
+# statement count of 1, so Snowflake's own parser rejects a smuggled extra statement. The forms that could re-enable a broader role inside one parsed
 # statement are refused below: the ->> operator, a non-read first keyword (Scripting blocks,
 # EXECUTE IMMEDIATE) and a bare PROCEDURE/CALL token (anonymous caller's-rights procedure). A
 # query user that holds only the reader role is the other half of the guarantee.
@@ -182,7 +182,7 @@ fi
 # CURRENT_TIMESTAMP()/CURRENT_DATE() resolve in the session zone; the ts columns are UTC.
 # STATEMENT_TIMEOUT_IN_SECONDS is the runaway-cost guard: the warehouses' resource monitor is
 # notify-only so it never suspends the ingest/export Tasks. The warehouse is chosen before this
-# request (below), because Snowflake runs a multi-statement request only on a session that has one.
+# (below), as the reader role alone.
 PREAMBLE="USE ROLE \"$READER_ROLE\"; USE SECONDARY ROLES NONE; USE DATABASE \"$DB\"; USE SCHEMA \"$SCHEMA\"; ALTER SESSION SET TIMEZONE = 'UTC'; ALTER SESSION SET STATEMENT_TIMEOUT_IN_SECONDS = $STATEMENT_TIMEOUT"
 
 # Capture the import's own error: a missing package gets the install command, a broken one
@@ -195,10 +195,26 @@ if ! IMPORT_ERR="$(python3 -c 'import snowflake.connector' 2>&1 >/dev/null)"; th
   exit 2
 fi
 
-python3 - "$PREAMBLE" "$SQL_FILE" "$MAX_ROWS" "$HAVE_ENV_CREDS" "$READER_ROLE" "$WAREHOUSE" "$OLD_WAREHOUSE" <<'PY'
+# In the background so Ctrl-C or a tool timeout's TERM reaches Python, which cancels the running
+# query (the trap after the heredoc).
+python3 - "$PREAMBLE" "$SQL_FILE" "$MAX_ROWS" "$HAVE_ENV_CREDS" "$READER_ROLE" "$WAREHOUSE" "$OLD_WAREHOUSE" <<'PY' &
 import csv
 import os
+import signal
 import sys
+import time
+import warnings
+
+# The connector's FutureWarnings (deprecated defaults) say nothing about the query, and an agent
+# reads stderr.
+warnings.filterwarnings("ignore", category=FutureWarning, module=r"snowflake\.")
+
+
+def interrupted(*_):
+    raise KeyboardInterrupt
+
+
+signal.signal(signal.SIGTERM, interrupted)
 
 import snowflake.connector
 from snowflake.connector.config_manager import CONFIG_MANAGER
@@ -210,8 +226,8 @@ reader_role, warehouse, old_warehouse = sys.argv[5], sys.argv[6], sys.argv[7]
 with open(sql_file, encoding="utf-8") as f:
     sql = f.read().lstrip("\ufeff")
 # max_rows was validated as a non-negative integer in bash.
-# The preamble is fixed text, so splitting on ";" counts its statements; $SQL's count is left to Snowflake.
-num_statements = sum(1 for s in preamble.split(";") if s.strip()) + 1
+# The preamble is fixed text, so splitting on ";" counts its statements.
+preamble_statements = sum(1 for s in preamble.split(";") if s.strip())
 
 
 def load_der_key() -> bytes:
@@ -240,6 +256,7 @@ def load_der_key() -> bytes:
 # The role is named at connect time, quoted (the connector uppercases unquoted names), so a user
 # without the reader role is refused at sign-in. The warehouse is chosen below, as the reader alone.
 session = {"role": f'"{reader_role}"'}
+con, qid = None, None
 try:
     if have_env_creds:
         con = snowflake.connector.connect(
@@ -272,11 +289,16 @@ try:
                 file=sys.stderr,
             )
             sys.exit(1)
-    cur.execute(f"{preamble}; {sql}", num_statements=num_statements)
-
-    # The cursor starts at the first statement's result; nextset() steps past the preamble's.
-    for _ in range(num_statements - 1):
-        cur.nextset()
+    cur.execute(preamble, num_statements=preamble_statements)
+    # Asynchronously, so the query id is known while it runs and an interrupt can cancel it.
+    # num_statements=1: Snowflake rejects the request if $SQL holds more than one statement.
+    cur.execute_async(sql, num_statements=1)
+    qid = cur.sfqid
+    delay = 0.1
+    while con.is_still_running(con.get_query_status_throw_if_error(qid)):
+        time.sleep(delay)
+        delay = min(delay * 2, 1.0)
+    cur.get_results_from_sfqid(qid)
     columns = [c[0] for c in cur.description]
 
     # fetchmany bounds the download (one extra row detects truncation); rowcount gives the true total.
@@ -286,8 +308,20 @@ try:
     else:
         rows = cur.fetchmany(max_rows + 1)
         total = cur.rowcount
+except KeyboardInterrupt:
+    signal.signal(signal.SIGINT, signal.SIG_IGN)  # finish the cancel even if signalled again
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    if qid is None:
+        print("interrupted before the query was submitted", file=sys.stderr)
+    else:
+        try:
+            con.cursor().execute(f"SELECT SYSTEM$CANCEL_QUERY('{qid}')")
+            print(f"interrupted; query {qid} cancelled", file=sys.stderr)
+        except Exception as e:  # noqa: BLE001 -- report it, never mask the interrupt
+            print(f"interrupted; query {qid} could not be cancelled ({e}); it may still be running", file=sys.stderr)
+    sys.exit(130)
 except (snowflake.connector.errors.Error, ValueError, TypeError) as e:
-    # errno 8 is the statement-count mismatch: Snowflake rejected the whole request, preamble included.
+    # errno 8 is the statement-count mismatch: Snowflake rejected the request.
     # The base Error class covers connect()-time failures as well as query errors.
     if getattr(e, "errno", None) == 8:
         print(
@@ -297,6 +331,13 @@ except (snowflake.connector.errors.Error, ValueError, TypeError) as e:
         sys.exit(2)
     print(e, file=sys.stderr)
     sys.exit(1)
+finally:
+    # Closed explicitly: otherwise the connector warns about it on stderr at exit.
+    if con is not None:
+        try:
+            con.close()
+        except Exception:  # noqa: BLE001
+            pass
 
 if not rows:
     print("-- 0 rows", file=sys.stderr)
@@ -321,3 +362,11 @@ if max_rows != 0 and total > max_rows:
     shown = f"-- showing {max_rows} of {total} rows" if exact_total else f"-- showing {max_rows} rows; more exist"
     print(f"{shown}; set TRACEFORCE_LAKEHOUSE_MAX_ROWS=0 for all", file=sys.stderr)
 PY
+PY_PID=$!
+# A background job doesn't get Ctrl-C (bash ignores SIGINT for it), so both signals are passed on
+# as TERM. wait returns early when a trap runs; keep waiting for Python's own exit status.
+trap 'kill -TERM "$PY_PID" 2>/dev/null || true' INT TERM
+set +e
+wait "$PY_PID"; RC=$?
+while kill -0 "$PY_PID" 2>/dev/null; do wait "$PY_PID"; RC=$?; done
+exit "$RC"
