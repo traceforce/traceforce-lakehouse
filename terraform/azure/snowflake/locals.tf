@@ -1,9 +1,6 @@
 locals {
-  # Fixed names: the skill, docs and Snowflake examples all assume them. The database name uses an
-  # underscore because Snowflake's unquoted identifiers reject hyphens.
-  name          = "traceforce-lakehouse"
-  database_name = "traceforce_lakehouse"
-  schema_name   = "traceforce"
+  # Azure resource names. The Snowflake names are fixed in core (locals.tf there).
+  name = "traceforce-lakehouse"
 
   # Composed from the inputs rather than read from azurerm_resources, so an existing deployment's
   # role-assignment scopes do not change.

@@ -1,5 +1,5 @@
 # Canonical lakehouse column lists -- the SINGLE source of truth, shared by the cloud modules
-# (../aws/athena, ../gcp, ../azure/snowflake, ../snowflake/core, ../azure/databricks) and tools/gen_skill_reference.py. Edit columns.json only; each module
+# (../aws/athena, ../gcp, ../snowflake/core, ../azure/databricks) and tools/gen_skill_reference.py. Edit columns.json only; each module
 # consumes these outputs and applies its own engine type-map (AWS's Iceberg/Glue types, GCP's
 # bq_type, Snowflake's snowflake_type).
 #
