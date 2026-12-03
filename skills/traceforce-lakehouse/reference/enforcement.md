@@ -275,8 +275,11 @@ them to show what TraceForce enforced, never to suppress a finding or incident.
   user's own. Cursor rows have no `decision`.
 - Copilot: TraceForce *does* enforce on Copilot (a fail-closed policy hook returning
   deny/ask/block, gated on a Copilot rule being enforced), but Copilot rides a trace-only
-  pipeline and traces are never stamped — the exporter strips `traceforce.*` off spans and
-  leaves outcomes `UNSPECIFIED`. So a Copilot denial cannot be attributed to TraceForce from
+  pipeline and its spans carry no outcome stamps — the exporter strips `traceforce.*` off
+  spans and leaves outcomes `UNSPECIFIED`. The one exception (newer scout, ENG-1179):
+  an `execute_tool` span whose call TraceForce asked about carries
+  `traceforce.hook_action = ENFORCEMENT_ACTION_ASK`, which is how the collector records an
+  approved ask as an `ask_approved` ledger row; it says nothing about denials. So a Copilot denial cannot be attributed to TraceForce from
   the lake: `decision` (`approved` / `cancelled` / `denied-interactively-by-user`) sits on separate
   `span_name = 'permission'` spans that carry no `tool_call_id`, so it cannot be joined to the
   call, and `error_type` (`cancelled` / `denied`) on its `execute_tool` spans is agent-native;
