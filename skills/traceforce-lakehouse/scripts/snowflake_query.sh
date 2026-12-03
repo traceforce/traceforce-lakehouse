@@ -308,12 +308,16 @@ def cancel():
     outcome = []
 
     def run():
+        # Snowflake answers in the result (seen live: a query that had already failed still returns
+        # a row, not an error); some versions raise instead. Either way the text says which.
         try:
-            con.cursor().execute(f"SELECT SYSTEM$CANCEL_QUERY('{qid}')")
-            outcome.append("cancelled")
+            row = con.cursor().execute(f"SELECT SYSTEM$CANCEL_QUERY('{qid}')").fetchone()
+            answer = str(row[0] if row else "")
         except snowflake.connector.errors.Error as e:
-            if "not currently executing" in str(e).lower():
-                outcome.append("ended")
+            answer = str(e)
+            if "not currently executing" not in answer.lower():
+                return
+        outcome.append("ended" if "not currently executing" in answer.lower() else "cancelled")
 
     within(10, run)
     return outcome[0] if outcome else None

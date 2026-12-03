@@ -9,7 +9,7 @@ set by STUB_MODE; every call that matters is appended to $STUB_LOG.
   pollerror    the status check fails with a network error, without a result
   pollbad      the status check fails with a ProgrammingError while the query still runs
   pollslow     pollerror, and the cancel takes 1 s (a signal can land during the recovery)
-  fail         the query fails (a SQL error); cancelling it says it is not running
+  fail         the query fails (a SQL error); the cancel answers that it is not running
 """
 import os
 import time
@@ -36,9 +36,13 @@ class Cursor:
                 time.sleep(60)
             if MODE == "pollslow":
                 time.sleep(1)
-            if MODE == "fail":
-                raise errors.ProgrammingError("000604 (57014): Identified SQL statement is not currently executing.", errno=604)
+            # Like Snowflake: the answer is the result, even for a query that has already ended.
+            self._rows = [("Identified SQL statement is not currently executing." if MODE == "fail"
+                           else f"query [{QID}] terminated.",)]
         return self
+
+    def fetchone(self):
+        return self._rows[0] if self._rows else None
 
     def execute_async(self, sql, num_statements=None):
         log(f"ASYNC n={num_statements} {sql}")
