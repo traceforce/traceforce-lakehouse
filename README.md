@@ -407,12 +407,14 @@ APIs — in practice **project Owner**.
 
 - The logs storage account's resource group (not shown in TraceForce Settings), and a globally
   unique 3-24 character lowercase name for the storage account the module creates.
-- An existing Snowflake account on Azure, in the logs storage account's region (anywhere else
-  pays cross-region egress on every load and query), with a key-pair user whose session runs as
-  `ACCOUNTADMIN`: either its default role, or `role = "ACCOUNTADMIN"` in the `snowflake`
-  provider block as the snippet below does (resource monitors, integrations and external volumes
-  need it). Deploying reads `SNOWFLAKE_PRIVATE_KEY` from the environment; the organization,
-  account and user are plain provider arguments in the snippet.
+- An existing Snowflake account, best on Azure in the logs storage account's region. Another
+  region, or a Snowflake account on AWS, works too, but every load and query then moves data
+  across regions or clouds: you pay that egress, and runs take longer. If Snowflake isn't offered
+  in your logs' Azure region, pick the nearest one it offers. The account needs a key-pair user
+  whose session runs as `ACCOUNTADMIN`: either its default role, or `role = "ACCOUNTADMIN"` in
+  the `snowflake` provider block as the snippet below does (resource monitors, integrations and
+  external volumes need it). Deploying reads `SNOWFLAKE_PRIVATE_KEY` from the environment; the
+  organization, account and user are plain provider arguments in the snippet.
 - **That user has a default warehouse**: any existing warehouse it can use. Creating the Iceberg
   tables (and the grant that lets the failure alert read Task history) needs one in Terraform's
   own session, before the module's warehouse exists. It's used for seconds; everything afterwards
