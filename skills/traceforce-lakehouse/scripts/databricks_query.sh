@@ -512,9 +512,11 @@ if more:
 PY
 PY_PID=$!
 # A background job doesn't get Ctrl-C (bash ignores SIGINT for it), so both signals are passed on
-# as TERM. wait returns early when a trap runs; keep waiting for Python's own exit status.
-trap 'kill -TERM "$PY_PID" 2>/dev/null || true' INT TERM
+# as TERM. A trap makes wait return early (128+signal); wait again for Python's own exit status,
+# which bash keeps even after the process is gone.
+SIGNALLED=0
+trap 'SIGNALLED=1; kill -TERM "$PY_PID" 2>/dev/null || true' INT TERM
 set +e
 wait "$PY_PID"; RC=$?
-while kill -0 "$PY_PID" 2>/dev/null; do wait "$PY_PID"; RC=$?; done
+while (( SIGNALLED )); do SIGNALLED=0; wait "$PY_PID"; RC=$?; done
 exit "$RC"
