@@ -202,6 +202,11 @@ command from that event's `tool_args` (`operation` is only a summary). Do not co
 `tool_args`: it is truncated and redacted and will disagree with the console. Say the answer
 covers flagged operations.
 
+## AI-reviewed findings
+
+The console hides findings the AI review dismissed. To match it, keep a finding only when
+`review_verdict IS NULL OR review_verdict NOT IN ('false_positive', 'benign_positive')`.
+
 ## Known gaps
 
 - GitHub Copilot is pseudonymous: no email, no org id, and most of its rows share one

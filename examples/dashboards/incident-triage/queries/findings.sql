@@ -1,4 +1,4 @@
--- Every finding from the last 90 days, one row each, in one shape across the three findings tables.
+-- Every finding from the last 90 days that the AI review did not dismiss (the console hides those), one row each, in one shape across the three findings tables.
 -- The page groups them into incidents (one per session) and ranks those by severity: the criticality of each
 -- finding's issue type, pinned to applicable_to = 'instance' because issue_types can also have a 'global' row.
 -- Person is the conversation's signed-in account (no deleted_at filter: a signed-out account still owns its
@@ -14,6 +14,7 @@ WITH f AS (
          message_external_id, NULL AS tool_use_id, issue_detail
   FROM sensitive_data_findings
   WHERE message_timestamp >= date_add('day', -90, current_date)
+    AND (review_verdict IS NULL OR review_verdict NOT IN ('false_positive', 'benign_positive'))
   UNION ALL
   SELECT id, 'risky_action', conversation_id, device_id, detected_at, finding_status,
          risky_action_category, risky_action_subcategory, outcome,
@@ -21,11 +22,13 @@ WITH f AS (
          NULL, tool_use_id, issue_detail
   FROM connector_containment_findings
   WHERE detected_at >= date_add('day', -90, current_date)
+    AND (review_verdict IS NULL OR review_verdict NOT IN ('false_positive', 'benign_positive'))
   UNION ALL
   SELECT id, 'prompt_injection', conversation_id, device_id, detected_at, finding_status,
          'prompt_injection', 'prompt_injection', NULL, description, message_external_id, NULL, issue_detail
   FROM prompt_injection_findings
   WHERE detected_at >= date_add('day', -90, current_date)
+    AND (review_verdict IS NULL OR review_verdict NOT IN ('false_positive', 'benign_positive'))
 ),
 ev AS (
   SELECT session_id, arbitrary(lower(replace(agent, 'AGENT_IDENTITY_', ''))) AS agent

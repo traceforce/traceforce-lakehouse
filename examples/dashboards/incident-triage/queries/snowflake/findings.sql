@@ -1,4 +1,4 @@
--- Snowflake SQL version of ../findings.sql: every finding from the last 90 days, one row each.
+-- Snowflake SQL version of ../findings.sql: every finding from the last 90 days that the AI review did not dismiss, one row each.
 -- MIN where Athena has arbitrary(): Snowflake's ANY_VALUE may pick a NULL. at has six fraction digits always:
 -- api.mjs sorts findings by at as a string. The script runs the session in UTC, so CURRENT_DATE() is the UTC date.
 WITH f AS (
@@ -11,6 +11,7 @@ WITH f AS (
          "message_external_id" AS "message_external_id", CAST(NULL AS VARCHAR) AS "tool_use_id", "issue_detail" AS "issue_detail"
   FROM "sensitive_data_findings"
   WHERE "message_timestamp" >= DATEADD('day', -90, CURRENT_DATE())::TIMESTAMP_NTZ
+    AND ("review_verdict" IS NULL OR "review_verdict" NOT IN ('false_positive', 'benign_positive'))
   UNION ALL
   SELECT "id" AS "id", 'risky_action' AS "kind", "conversation_id" AS "conversation_id", "device_id" AS "device_id",
          "detected_at" AS "at", "finding_status" AS "status", "risky_action_category" AS "category",
@@ -19,6 +20,7 @@ WITH f AS (
          CAST(NULL AS VARCHAR) AS "message_external_id", "tool_use_id" AS "tool_use_id", "issue_detail" AS "issue_detail"
   FROM "connector_containment_findings"
   WHERE "detected_at" >= DATEADD('day', -90, CURRENT_DATE())::TIMESTAMP_NTZ
+    AND ("review_verdict" IS NULL OR "review_verdict" NOT IN ('false_positive', 'benign_positive'))
   UNION ALL
   SELECT "id" AS "id", 'prompt_injection' AS "kind", "conversation_id" AS "conversation_id", "device_id" AS "device_id",
          "detected_at" AS "at", "finding_status" AS "status", 'prompt_injection' AS "category", 'prompt_injection' AS "type",
@@ -26,6 +28,7 @@ WITH f AS (
          CAST(NULL AS VARCHAR) AS "tool_use_id", "issue_detail" AS "issue_detail"
   FROM "prompt_injection_findings"
   WHERE "detected_at" >= DATEADD('day', -90, CURRENT_DATE())::TIMESTAMP_NTZ
+    AND ("review_verdict" IS NULL OR "review_verdict" NOT IN ('false_positive', 'benign_positive'))
 ),
 ev AS (
   SELECT "session_id" AS "session_id", MIN(LOWER(REPLACE("agent", 'AGENT_IDENTITY_', ''))) AS "agent"

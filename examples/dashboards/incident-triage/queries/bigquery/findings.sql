@@ -1,4 +1,4 @@
--- BigQuery (GoogleSQL) version of ../findings.sql: every finding from the last 90 days, one row each.
+-- BigQuery (GoogleSQL) version of ../findings.sql: every finding from the last 90 days that the AI review did not dismiss, one row each.
 -- Also in traceforce-ui src/lib/lakehouse/queries/incidents.ts (the in-app GCP dashboards): keep the two in sync,
 -- except the custom type name join (the app gets names from the API).
 WITH f AS (
@@ -10,6 +10,7 @@ WITH f AS (
          message_external_id, CAST(NULL AS STRING) AS tool_use_id, issue_detail
   FROM traceforce_lakehouse.sensitive_data_findings
   WHERE message_timestamp >= TIMESTAMP(DATE_SUB(CURRENT_DATE(), INTERVAL 90 DAY))
+    AND (review_verdict IS NULL OR review_verdict NOT IN ('false_positive', 'benign_positive'))
   UNION ALL
   SELECT id, 'risky_action', conversation_id, device_id, detected_at, finding_status,
          risky_action_category, risky_action_subcategory, outcome,
@@ -17,11 +18,13 @@ WITH f AS (
          NULL, tool_use_id, issue_detail
   FROM traceforce_lakehouse.connector_containment_findings
   WHERE detected_at >= TIMESTAMP(DATE_SUB(CURRENT_DATE(), INTERVAL 90 DAY))
+    AND (review_verdict IS NULL OR review_verdict NOT IN ('false_positive', 'benign_positive'))
   UNION ALL
   SELECT id, 'prompt_injection', conversation_id, device_id, detected_at, finding_status,
          'prompt_injection', 'prompt_injection', NULL, description, message_external_id, NULL, issue_detail
   FROM traceforce_lakehouse.prompt_injection_findings
   WHERE detected_at >= TIMESTAMP(DATE_SUB(CURRENT_DATE(), INTERVAL 90 DAY))
+    AND (review_verdict IS NULL OR review_verdict NOT IN ('false_positive', 'benign_positive'))
 ),
 ev AS (
   SELECT session_id, ANY_VALUE(lower(replace(agent, 'AGENT_IDENTITY_', ''))) AS agent

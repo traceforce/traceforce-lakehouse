@@ -63,6 +63,8 @@ Decoded columns (`[]` = JSON text array):
   org custom type, exported as `custom_<id>` (e.g. `custom_100001`)
 - `org_sensitive_data_custom_types`: `category`
 - `prompt_injection_findings`: `finding_status`
+- the three findings tables: `review_verdict`, `review_reason`. The `FindingReviewReasonCode` names
+  share no prefix, so `review_reason` is the whole name lowercased (e.g. `not_reviewed_no_session`)
 - `sandboxes`: `runtime_type`
 - `agent_accounts`: `agent_type`, `plan`
 - `agent_instances`: `agent_type`, `agent_deployment`, `unknown_plan_reason`, `model_host`
@@ -100,6 +102,8 @@ Enum keys inside JSON columns are decoded the same way (`k[]` = every element of
   `.min_tls_version` (reads `1_2`, `1_3`, ...); `tools.tools[].tool_status`, `tools.tools[].hitl_setting`,
   `tools.tools[].permission_type`
 - `agent_issues`, `mcp_server_issues`: `metadata.resolutionReason`, `metadata.dismissalReason`
+- the three findings tables: `review_facts.environment`, `.user_asked`, `.injection_followed`,
+  `.injection_source`, `.went_somewhere`, `.bulk`
 
 Only an integer at a listed key is decoded; a missing key, null, string or non-integer number is
 left as is. A listed column is re-encoded as compact JSON with sorted keys.
@@ -116,6 +120,9 @@ same row:
 - `issue_detail` on `sensitive_data_findings` (from `category`), `connector_containment_findings`
   (from `risky_action_category`) and `prompt_injection_findings`: the issue detail TraceForce
   maps the finding to, decoded like `issue_types.issue_detail`; NULL when it maps to none.
+- `review_detail_storage` on the three findings tables (from `review_meta`): its `detail_storage`
+  pointer to the AI review's explanation file, decoded like `customer_storage`; NULL when there is
+  none. The rest of `review_meta` is internal and not exported.
 
 ## Producer-side validation
 
