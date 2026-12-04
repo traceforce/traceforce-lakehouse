@@ -68,9 +68,9 @@ file's override pairs on its own `correlation_id`), but a count is per attempt:
   shell-form copy of one `PreToolUse`) writes TWO rows for ONE call — they share the `tool_use_id`,
   so they fold into one attempt too. Never count raw `record_id` rows.
 - A row with no correlation id and no attempt id (Cursor's file-read and MCP callbacks, Copilot's
-  prompt blocks) is clustered instead: rows with the same session, kind (sensitive data, or a risky
-  action for the containment and MCP controls), prompt-or-tool, tool name, description and mode are
-  one attempt when they land within 3 seconds. The tile keeps the first copy and drops any copy within
+  prompt blocks) is clustered instead: rows with the same session, kind (sensitive data, Identity
+  Federation, or a risky action for the containment and MCP controls), prompt-or-tool, tool name,
+  description and mode are one attempt when they land within 3 seconds. The tile keeps the first copy and drops any copy within
   3 seconds of the last copy it kept; the SQL below starts a new attempt after any gap over 3 seconds.
   They differ only for a run of copies each under 3 seconds apart that lasts longer than 3 seconds,
   which a double-fired hook does not produce.
@@ -190,9 +190,10 @@ l4 AS (SELECT node, MIN(lbl) AS lbl FROM (SELECT node, lbl FROM l3 UNION ALL
 idless AS (
   SELECT final, detected_at,
          concat('t|', org_id, '|', agent_type, '|', COALESCE(device_id, ''), '|', conversation_external_id, '|',
-                CASE WHEN control = 'sensitive_data' THEN 'sensitive_data' ELSE 'risky_action' END, '|',
+                CASE WHEN control IN ('sensitive_data', 'identity_federation') THEN control ELSE 'risky_action' END, '|',
                 CASE WHEN surface IN ('prompt', 'prompt_file') THEN 'prompt' ELSE 'tool_call' END, '|',
-                CASE WHEN surface IN ('prompt', 'prompt_file') THEN 'prompt with sensitive data'
+                CASE WHEN control = 'identity_federation' THEN 'prompt on a blocked plan'
+                     WHEN surface IN ('prompt', 'prompt_file') THEN 'prompt with sensitive data'
                      ELSE COALESCE(tool_name, 'tool') END, '|',
                 COALESCE(substr(description, 1, 600), ''), '|', mode) AS grp
   FROM keyed WHERE own_key IS NULL AND corr_key IS NULL
@@ -217,7 +218,12 @@ FROM (SELECT attempt, MAX(final) AS f FROM attempts GROUP BY attempt) per_attemp
 ```
 
 It covers
-the hook-enforced agents (Claude Code, ChatGPT Codex, GitHub Copilot CLI, Cursor). The per-agent
+the hook-enforced agents (Claude Code, ChatGPT Codex, GitHub Copilot CLI, Cursor). Identity
+Federation's plan block (`control = 'identity_federation'`: a prompt refused because the agent was
+signed in to an account on a plan the policy blocks) is recorded by the Claude Code, Codex and
+Cursor prompt hooks only; a Cowork task on the device files under Claude Code, and the ChatGPT
+desktop app's Work and Codex modes under Codex. The proxy's plan block (browser and desktop chat) is
+not in the ledger. The per-agent
 heuristics below remain the fallback for activity that predates the ledger (or a lakehouse where it
 is not yet populated), and for surfaces the hook does not cover — notably the Cowork inline proxy.
 
