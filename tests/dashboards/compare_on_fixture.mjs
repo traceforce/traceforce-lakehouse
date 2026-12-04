@@ -211,7 +211,8 @@ const SD = [["sd1", "c1", "1", -2 * D + 0.123, "open", "pii", "email", "f1", "ba
   ["sd4", "c1", "1", -95 * D, "open", "pii", "email", null, null, "m4", "sd_email", -2 * D],
   ["sd5", "c_missing", "1", -1 * D, "open", "pii", "email", null, null, "m5", "sd_email", -2 * D],
   ["sd6", "c2", "4", -1 * D + 0.25, "open", "pii", "custom_100001", null, null, "m7", "sd_email", -1 * D],
-  ["sd7", "c2", "4", -1 * D + 0.75, "open", "pii", "custom_100002", null, null, "m8", "sd_email", -1 * D]];
+  ["sd7", "c2", "4", -1 * D + 0.75, "open", "pii", "custom_100002", null, null, "m8", "sd_email", -1 * D],
+  ["sd8", "c1", "1", -1 * D + 0.4, "open", "pii", "email", null, null, "m9", "sd_email", -1 * D]];
 // [type, name]: an org custom type with a name (sd6) and one deleted since its finding (sd7, no row).
 const CUSTOM_TYPES = [["custom_100001", "Project codename"], ["custom_100003", "Unused type"]];
 // [id, conversation_id, device_id, detected_at, finding_status, risky_action_category, risky_action_subcategory,
@@ -220,12 +221,18 @@ const CUSTOM_TYPES = [["custom_100001", "Project codename"], ["custom_100003", "
 const CC_ROWS = [["cc1", "c1", "2", -2 * D + 0.5, "open", "exfiltration", "upload", "blocked", "write", "gmail.send", "", "tu1", "cc_exfil", -1 * D],
   ["cc2", "c4", null, -3 * D, "open", "destructive", "delete", null, "delete", "drive", "files/abc", "tu2", "cc_exfil", -2 * D],
   ["cc3", "c5", "1", -1 * H, "open", "other", "other", "allowed", null, "x", "y", "tu3", null, -1 * H],
-  ["sd1", "c1", "1", -1 * D, "open", "other", "other", null, "read", "x", null, "tu4", null, -1 * D]];
+  ["sd1", "c1", "1", -1 * D, "open", "other", "other", null, "read", "x", null, "tu4", null, -1 * D],
+  ["cc4", "c1", "2", -1 * D + 0.6, "open", "exfiltration", "upload", "executed", "write", "gmail.send", "", "tu5", "cc_exfil", -1 * D]];
 // [id, conversation_id, device_id, detected_at, finding_status, description, message_external_id, issue_detail,
 // created_at]: a description longer than the 600-character cut, with an astral character at the cut.
 const PI = [["pi1", "c1", "1", -2 * D + 0.999, "open", "d".repeat(599) + "\u{1F600}" + "tail", "m6", "pi", -1 * D],
   ["pi2", "c6", "1", -1 * D, "open", "orphan", "m7", "pi", -1 * D],
-  ["pi3", "c7", null, -1 * D, "open", "two agents", "m8", "pi", -1 * D]];
+  ["pi3", "c7", null, -1 * D, "open", "two agents", "m8", "pi", -1 * D],
+  ["pi4", "c1", "1", -1 * D + 0.7, "open", "ignored", "m10", "pi", -1 * D]];
+// review_verdict by finding id (every other finding has none): the AI review dismissed sd8, cc4 and pi4, so no
+// query shows them; sd2 and pi1 keep their verdicts.
+const VERDICT = { sd2: "true_positive", sd8: "false_positive", cc4: "benign_positive", pi1: "inconclusive", pi4: "false_positive" };
+const withVerdict = rows => rows.map(r => [...r, VERDICT[r[0]] ?? null]);
 
 // The fixture as CTEs in each dialect. Whole seconds and milliseconds are added separately: Athena's date_add
 // takes a 32-bit amount, which 200 days in milliseconds overflows.
@@ -260,12 +267,13 @@ function fixture(cloud) {
     cte(d, "issue_types", [["issue_detail", "s"], ["applicable_to", "s"], ["criticality", "s"]], ISSUES),
     cte(d, "org_sensitive_data_custom_types", [["type", "s"], ["name", "s"]], CUSTOM_TYPES),
     cte(d, "sensitive_data_findings", [["id", "s"], ["conversation_id", "s"], ["device_id", "s"], ["message_timestamp", "t"], ["finding_status", "s"],
-      ["category", "s"], ["type", "s"], ["file_id", "s"], ["encoding_type", "s"], ["message_external_id", "s"], ["issue_detail", "s"], ["created_at", "t"]], SD),
+      ["category", "s"], ["type", "s"], ["file_id", "s"], ["encoding_type", "s"], ["message_external_id", "s"], ["issue_detail", "s"], ["created_at", "t"],
+      ["review_verdict", "s"]], withVerdict(SD)),
     cte(d, "connector_containment_findings", [["id", "s"], ["conversation_id", "s"], ["device_id", "s"], ["detected_at", "t"], ["finding_status", "s"],
       ["risky_action_category", "s"], ["risky_action_subcategory", "s"], ["outcome", "s"], ["op", "s"], ["tool_name", "s"], ["operation", "s"],
-      ["tool_use_id", "s"], ["issue_detail", "s"], ["created_at", "t"]], CC_ROWS),
+      ["tool_use_id", "s"], ["issue_detail", "s"], ["created_at", "t"], ["review_verdict", "s"]], withVerdict(CC_ROWS)),
     cte(d, "prompt_injection_findings", [["id", "s"], ["conversation_id", "s"], ["device_id", "s"], ["detected_at", "t"], ["finding_status", "s"],
-      ["description", "s"], ["message_external_id", "s"], ["issue_detail", "s"], ["created_at", "t"]], PI),
+      ["description", "s"], ["message_external_id", "s"], ["issue_detail", "s"], ["created_at", "t"], ["review_verdict", "s"]], withVerdict(PI)),
   ].join(",\n");
 }
 function withFixture(cloud, sql) {
