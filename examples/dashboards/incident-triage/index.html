@@ -108,6 +108,7 @@
 </main>
 
 <script src="../shared/dashboard.js"></script>
+<script src="../shared/proto-names.js"></script>
 <script>
 (() => {
   "use strict";
@@ -123,13 +124,15 @@
     prompt_injection: { name: "Prompt injection", slot: 3 },
   };
   const KIND_ORDER = Object.keys(KINDS);
-  // Notable categories, offered under their kind in the Finding type filter.
+  // Notable categories, offered under their kind in the Finding type filter, by their proto names
+  // (shared/proto-names.js); a risky one counts only actions that ran.
   const ran = f => f.outcome === "executed";
+  const { sensitive_data_category: SD_CATEGORY, risky_action_category: RA_CATEGORY } = PROTO_NAMES;
   const CRITICAL = [
-    { kind: "sensitive_data", name: "Credentials", test: f => f.category === "credentials" },
-    { kind: "sensitive_data", name: "Identity or financial data", test: f => f.category === "identity_financial_pii" },
-    { kind: "risky_action", name: "Destructive actions run", test: f => f.category === "company_data_or_infra_destroyed" && ran(f) },
-    { kind: "risky_action", name: "Device defenses disabled", test: f => f.category === "device_defenses_disabled_or_wiped" && ran(f) },
+    { kind: "sensitive_data", name: SD_CATEGORY.credentials, test: f => f.category === "credentials" },
+    { kind: "sensitive_data", name: SD_CATEGORY.identity_financial_pii, test: f => f.category === "identity_financial_pii" },
+    { kind: "risky_action", name: `${RA_CATEGORY.company_data_or_infra_destroyed} (executed)`, test: f => f.category === "company_data_or_infra_destroyed" && ran(f) },
+    { kind: "risky_action", name: `${RA_CATEGORY.device_defenses_disabled_or_wiped} (executed)`, test: f => f.category === "device_defenses_disabled_or_wiped" && ran(f) },
   ];
   const kindColor = k => `var(--s${KINDS[k].slot})`;
 
@@ -149,8 +152,8 @@
     return n;
   }
 
-  const LABELS = { api_key: "API key", ssn: "SSN", credit_card: "Credit card", email_address: "Email address",
-    database_connection_string: "Database connection string", private_key: "Private key", prompt_injection: "Prompt injection" };
+  // A finding's type is a sensitive data type or a risky action subcategory: its proto name.
+  const LABELS = { ...PROTO_NAMES.sensitive_data_type, ...PROTO_NAMES.risky_action_subcategory, prompt_injection: "Prompt injection" };
   // A custom type shows its admin-given name; a deleted one keeps its raw custom_<id>.
   const typeLabel = f => f.type_name ?? LABELS[f.type]
     ?? (/^custom_\d+$/.test(f.type) ? f.type : (f.type || "unknown").replace(/_/g, " ").replace(/^./, c => c.toUpperCase()));
