@@ -68,12 +68,13 @@ file's override pairs on its own `correlation_id`), but a count is per attempt:
   shell-form copy of one `PreToolUse`) writes TWO rows for ONE call — they share the `tool_use_id`,
   so they fold into one attempt too. Never count raw `record_id` rows.
 - A row with no correlation id and no attempt id (Cursor's file-read and MCP callbacks, Copilot's
-  prompt blocks) is clustered instead: rows with the same session, kind (sensitive data, Identity
-  Federation, or a risky action for the containment and MCP controls), prompt-or-tool, tool name,
-  description and mode are one attempt when they land within 3 seconds. The tile keeps the first copy and drops any copy within
-  3 seconds of the last copy it kept; the SQL below starts a new attempt after any gap over 3 seconds.
-  They differ only for a run of copies each under 3 seconds apart that lasts longer than 3 seconds,
-  which a double-fired hook does not produce.
+  prompt blocks, Claude's Identity Federation rows from Scout's proxy) is clustered instead: rows
+  with the same session, kind (sensitive data, Identity Federation, or a risky action for the
+  containment and MCP controls), prompt-or-tool, tool name, description and mode are one attempt
+  when they land within 3 seconds. The tile keeps the first copy and drops any copy within 3 seconds
+  of the last copy it kept; the SQL below starts a new attempt after any gap over 3 seconds. They
+  differ only for a run of copies each under 3 seconds apart that lasts longer than 3 seconds, which
+  a double-fired hook does not produce.
 - An attempt is prevented when any of its rows is (a file the user let through leaves the others
   prevented); it is pending only when every row is pending.
 
@@ -185,7 +186,7 @@ l3 AS (SELECT node, MIN(lbl) AS lbl FROM (SELECT node, lbl FROM l2 UNION ALL
          SELECT e.b AS node, l.lbl FROM edges e JOIN l2 l ON l.node = e.a) t GROUP BY node),
 l4 AS (SELECT node, MIN(lbl) AS lbl FROM (SELECT node, lbl FROM l3 UNION ALL
          SELECT e.b AS node, l.lbl FROM edges e JOIN l3 l ON l.node = e.a) t GROUP BY node),
--- Rows with no id at all (Cursor file-read / MCP callbacks, Copilot prompts): copies of one hook
+-- Rows with no id at all (Cursor file-read / MCP callbacks, Copilot prompts, Claude proxy plan blocks): copies of one hook
 -- fire land within 3 seconds, so cluster them on the tile's id-less identity and time.
 idless AS (
   SELECT final, detected_at,
@@ -221,9 +222,13 @@ It covers
 the hook-enforced agents (Claude Code, ChatGPT Codex, GitHub Copilot CLI, Cursor). Identity
 Federation's plan block (`control = 'identity_federation'`: a prompt refused because the agent was
 signed in to an account on a plan the policy blocks) is recorded by the Claude Code, Codex and
-Cursor prompt hooks only; a Cowork task on the device files under Claude Code, and the ChatGPT
-desktop app's Work and Codex modes under Codex. The proxy's plan block (browser and desktop chat) is
-not in the ledger. The per-agent
+Cursor prompt hooks (a Cowork task on the device files under Claude Code, and the ChatGPT desktop
+app's Work and Codex modes under Codex) and by Scout's proxy for Claude (claude.ai and the Claude
+desktop app's chat, `agent_type = 'claude'`) and ChatGPT (chatgpt.com and the ChatGPT desktop app's
+Chat mode, `agent_type = 'chatgpt'`). Proxy rows carry no evidence. A Claude proxy row has no
+`message_external_id`, so it counts as an id-less attempt. A ChatGPT proxy row refused on a chat's
+first message has no chat yet, so its `conversation_external_id` is the message id. Not recorded:
+Claude's unified mode, Microsoft Copilot and the sign-in guards. The per-agent
 heuristics below remain the fallback for activity that predates the ledger (or a lakehouse where it
 is not yet populated), and for surfaces the hook does not cover — notably the Cowork inline proxy.
 
