@@ -6,8 +6,8 @@ recorded directly — see the authoritative source below. Historically it had to
 from the agent_events logs per agent using the literals further down; that path is now the
 fallback, not the primary answer.
 
-**Authoritative source (ENG-654): the `enforcement_events` table.** Scout's hook now records what
-it enforced — block/warn × deny/ask/deny_once/allowed_after_warn, per control and surface, plus
+**Authoritative source (ENG-654): the `enforcement_events` table.** Scout's hooks now record what
+they enforce (and Scout's proxy records Identity Federation plan blocks on Claude and ChatGPT chat) — block/warn × deny/ask/deny_once/allowed_after_warn, per control and surface, plus
 the user's approval of an ask (`ask_approved`, written by the collector) — as a
 structured, append-only ledger, mirrored to the lakehouse as `enforcement_events` (see
 `tables/enforcement_events.md`). Prefer it for "what did TraceForce prevent" — **when it has
@@ -226,8 +226,11 @@ Cursor prompt hooks (a Cowork task on the device files under Claude Code, and th
 app's Work and Codex modes under Codex) and by Scout's proxy for Claude (claude.ai and the Claude
 desktop app's chat, `agent_type = 'claude'`) and ChatGPT (chatgpt.com and the ChatGPT desktop app's
 Chat mode, `agent_type = 'chatgpt'`). Proxy rows carry no evidence. A Claude proxy row has no
-`message_external_id`, so it counts as an id-less attempt. A ChatGPT proxy row refused on a chat's
-first message has no chat yet, so its `conversation_external_id` is the message id. Not recorded:
+`message_external_id`, nor does a ChatGPT proxy row whose refused send carried no user message id
+(e.g. a continue or regenerate); such rows count as id-less attempts. A ChatGPT proxy row refused on
+a chat's first message has no chat yet, so its `conversation_external_id` is the message id. Only
+newer scout records plan blocks: scout 1.0.63 and older already refuse plan-blocked prompts but
+write no row, so a device on those builds shows 0 plan blocks — not proof that none happened. Not recorded:
 Claude's unified mode, Microsoft Copilot and the sign-in guards. The per-agent
 heuristics below remain the fallback for activity that predates the ledger (or a lakehouse where it
 is not yet populated), and for surfaces the hook does not cover — notably the Cowork inline proxy.
