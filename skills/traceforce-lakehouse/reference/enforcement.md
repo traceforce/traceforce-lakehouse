@@ -68,7 +68,8 @@ file's override pairs on its own `correlation_id`), but a count is per attempt:
   shell-form copy of one `PreToolUse`) writes TWO rows for ONE call — they share the `tool_use_id`,
   so they fold into one attempt too. Never count raw `record_id` rows.
 - A row with no correlation id and no attempt id (Cursor's file-read and MCP callbacks, Copilot's
-  prompt blocks, Claude's Identity Federation rows from Scout's proxy) is clustered instead: rows
+  prompt blocks, Identity Federation rows from Scout's proxy: every Claude one, and a ChatGPT one
+  whose refused send named no user message) is clustered instead: rows
   with the same session, kind (sensitive data, Identity Federation, or a risky action for the
   containment and MCP controls), prompt-or-tool, tool name, description and mode are one attempt
   when they land within 3 seconds. The tile keeps the first copy and drops any copy within 3 seconds
@@ -186,7 +187,7 @@ l3 AS (SELECT node, MIN(lbl) AS lbl FROM (SELECT node, lbl FROM l2 UNION ALL
          SELECT e.b AS node, l.lbl FROM edges e JOIN l2 l ON l.node = e.a) t GROUP BY node),
 l4 AS (SELECT node, MIN(lbl) AS lbl FROM (SELECT node, lbl FROM l3 UNION ALL
          SELECT e.b AS node, l.lbl FROM edges e JOIN l3 l ON l.node = e.a) t GROUP BY node),
--- Rows with no id at all (Cursor file-read / MCP callbacks, Copilot prompts, Claude proxy plan blocks): copies of one hook
+-- Rows with no id at all (Cursor file-read / MCP callbacks, Copilot prompts, proxy plan blocks with no message id): copies of one hook
 -- fire land within 3 seconds, so cluster them on the tile's id-less identity and time.
 idless AS (
   SELECT final, detected_at,
@@ -229,8 +230,9 @@ Chat mode, `agent_type = 'chatgpt'`). Proxy rows carry no evidence. A Claude pro
 `message_external_id`, nor does a ChatGPT proxy row whose refused send carried no user message id
 (e.g. a continue or regenerate); such rows count as id-less attempts. A ChatGPT proxy row refused on
 a chat's first message has no chat yet, so its `conversation_external_id` is the message id. Only
-newer scout records plan blocks: scout 1.0.63 and older already refuse plan-blocked prompts but
-write no row, so a device on those builds shows 0 plan blocks — not proof that none happened. Not recorded:
+scout releases that include this change record plan blocks. Scout first refuses plan-blocked
+prompts in 1.0.63 (1.0.62 and older don't refuse at all), and builds from 1.0.63 until that release
+refuse them but write no row, so those devices show 0 plan blocks — not proof that none happened. Not recorded:
 Claude's unified mode, Microsoft Copilot and the sign-in guards. The per-agent
 heuristics below remain the fallback for activity that predates the ledger (or a lakehouse where it
 is not yet populated), and for surfaces the hook does not cover — notably the Cowork inline proxy.
