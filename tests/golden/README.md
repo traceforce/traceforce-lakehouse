@@ -17,6 +17,7 @@ and export snapshots goes through each cloud's SQL; the rows are compared as tex
 | `expected/` | the AWS SQL's output for the fixture, from `run_trino.py --update`: `agents_day1.jsonl` after day 1, `agents.jsonl` after day 2, `agent_conversation_files.jsonl` and `issue_type_controls.jsonl` (empty) at the end |
 | `run_trino.py` | runs `terraform/aws/athena/sql` in a local Trino (the engine Athena engine version 3 is built on) |
 | `run_databricks.py` | runs `terraform/azure/databricks/sql` on a Databricks SQL warehouse |
+| `run_duckdb.py` | runs the local (trial) lakehouse's load, `skills/traceforce-lakehouse/scripts/duckdb_sync.sh` and `duckdb/*.sql`, offline: the fixture becomes a Scout lakehouse folder (`telemetry/`, and one `snapshot/<gen>/` per mirror step holding the file each cloud mirror would pick) |
 | `golden.py` | shared: lays out the fixture for today's date, renders templates with Terraform, normalises rows |
 
 Paths in the fixture use day tokens relative to the run date (UTC): `@D0@` is today as YYYYMMDD,
@@ -30,6 +31,9 @@ the day after tomorrow and five days ahead are not; a non-JSON object yields no 
 # AWS reference (Docker + Terraform)
 python3 tests/golden/run_trino.py            # check expected/
 python3 tests/golden/run_trino.py --update   # rewrite expected/ after a deliberate change
+
+# Local (trial) lakehouse, offline (bash + the duckdb CLI, 1.3 or newer)
+python3 tests/golden/run_duckdb.py
 
 # Azure Databricks (Azure CLI signed in with Storage Blob Data Contributor on the container, + Terraform)
 DATABRICKS_HOST=adb-....azuredatabricks.net DATABRICKS_WAREHOUSE_ID=<id> \
@@ -75,6 +79,9 @@ Accepted differences from `expected/`, listed in each runner:
 | Engine | Difference |
 |---|---|
 | Databricks | Characters outside the Basic Multilingual Plane (emoji) are written as UTF-8 in `attrs_json`; AWS escapes them (`😀`). Same JSON value. |
+| DuckDB | Characters outside the Basic Multilingual Plane (emoji) are written as UTF-8 in `attrs_json`, as on Databricks. Same JSON value. |
+| DuckDB | The malformed newest snapshot doesn't fail the sync: the table keeps its rows and the other tables still load. `run_duckdb.py` checks that the table is unchanged. |
+| DuckDB | Snapshots come from Scout's `snapshot/<gen>/` folder, not dated export folders, so the window and future-date checks on snapshots don't apply; `run_duckdb.py` builds each generation from the file the cloud mirrors pick. |
 | AWS | A newest snapshot with rows but no ids deletes every mirror row: AWS's delete guard checks the whole 7-day window, not the newest file. The Databricks and Snowflake SQL scope it to the newest file. `run_trino.py` reports this rather than failing. |
 | AWS (simulation only) | Trino's `OPENX_JSON` reads a malformed line as an all-NULL row, so the malformed snapshot doesn't fail the run there; Athena's OpenX SerDe fails it (`ignore.malformed.json` defaults to false). `run_trino.py` checks only that the mirror is unchanged. |
 
