@@ -60,7 +60,7 @@ import { BadRequest, DATASET, ENGINES, buildSql, classifySnowflakeError, parseCs
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SCRIPTS = join(HERE, "..", "..", "skills", "traceforce-lakehouse", "scripts");
-const SHARED = new Set(["dashboard.css", "dashboard.js"]);
+const SHARED = new Set(["dashboard.css", "dashboard.js", "proto-names.js"]);
 
 class QueryFailed extends Error {}
 
