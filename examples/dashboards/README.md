@@ -115,7 +115,7 @@ sample data, labeled as such.
 
 - The server listens on `127.0.0.1` only, and refuses requests whose `Host` isn't `localhost` or
   `127.0.0.1` (so a web page can't reach it through a DNS name pointed at your machine).
-- It serves only each dashboard's `index.html`, the two files in `shared/` and the endpoints each
+- It serves only each dashboard's `index.html`, the three files in `shared/` and the endpoints each
   dashboard's `api.mjs` declares. It runs only the SQL files in each dashboard's `queries/`.
 - Pages send values (a person, a session id, a time), never SQL. Each value must match the pattern
   its dashboard declares before it's inlined as a SQL literal.
