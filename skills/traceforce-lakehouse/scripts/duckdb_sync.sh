@@ -90,7 +90,8 @@ if [[ -n "$GEN" && "$GEN" != *[/\\]* && "$GEN" != .* && -d "$ROOT/snapshot/$GEN"
       model_key: 'VARCHAR', input_usd_per_mtok: 'DOUBLE', cache_read_usd_per_mtok: 'DOUBLE',
       cache_write_usd_per_mtok: 'DOUBLE', output_usd_per_mtok: 'DOUBLE'})"; fi
     LOAD+="CREATE OR REPLACE TABLE \"$t\" AS FROM $r WHERE id IS NOT NULL AND (SELECT CASE WHEN
-      count(id) > 0 THEN true ELSE error('no row with an id') END FROM $r);"$'\n'
+      count(id) > 0 THEN true ELSE error('no row with an id') END FROM $r);"
+    LOAD+=$'\n'
     N=$((N + 1))
   done
   LOAD+="CREATE OR REPLACE TABLE snapshot_generation AS SELECT $(lit "$GEN") AS gen;"
