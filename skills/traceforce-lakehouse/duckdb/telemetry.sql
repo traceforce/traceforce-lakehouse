@@ -1,5 +1,6 @@
--- Load Scout's new raw OTLP-JSON telemetry files into agent_events_base, and drop the rows of files
--- Scout has deleted (it keeps 30 days), so the database holds what Scout's folder holds.
+-- Load Scout's new raw OTLP-JSON telemetry files into agent_events_base. The local lakehouse keeps
+-- the last 30 days, by the upload time in each file's name: older files aren't read, and rows and
+-- loaded_files entries of files that have turned 30 days old are deleted.
 -- A DuckDB port of terraform/azure/databricks/sql/ingest_agent_events.sql.tftpl: the same rows and
 -- values, checked by tests/golden/run_duckdb.py. Run by duckdb_sync.sh, which sets root (Scout's
 -- folder, / separators) and empty (an empty file: read_ndjson_objects needs at least one).
@@ -7,12 +8,20 @@
 -- AWS does. Attribute maps have sorted keys (first value wins on a duplicate key), so the JSON text
 -- matches AWS's CAST(MAP AS JSON).
 SET VARIABLE troot = getvariable('root') || '/telemetry/';
+SET VARIABLE cutoff = make_timestamp(epoch_us(get_current_timestamp())) - INTERVAL 30 DAY;
 CREATE TABLE IF NOT EXISTS loaded_files (path VARCHAR PRIMARY KEY);
+
+-- Upload time from a file name: <YYYYMMDD_HHMMSS.mmm>_<uuid>_... (minted by our exporter, UTC);
+-- NULL if it isn't a valid time.
+CREATE OR REPLACE TEMP MACRO tf_upload_ts(name) AS TRY_CAST(regexp_replace(
+  regexp_extract(name, '^([0-9]{8}_[0-9]{6}\.[0-9]{3})_', 1),
+  '^([0-9]{4})([0-9]{2})([0-9]{2})_([0-9]{2})([0-9]{2})([0-9]{2})', '\1-\2-\3 \4:\5:\6') AS TIMESTAMP);
 
 -- Scout writes <name>.tmp and then renames it, so the glob only sees complete files.
 CREATE OR REPLACE TEMP TABLE files AS
 SELECT file, replace(file, '\', '/') AS path
-FROM glob(getvariable('troot') || 'agent=*/dt=*/**/*.json.gz');
+FROM glob(getvariable('troot') || 'agent=*/dt=*/**/*.json.gz')
+WHERE tf_upload_ts(parse_filename(file)) >= getvariable('cutoff');
 SET VARIABLE new_files = (SELECT list(file) FROM files WHERE path NOT IN (SELECT path FROM loaded_files));
 
 -- OTLP nanoseconds (JSON text) to UTC TIMESTAMP: 0 (OTLP's "unknown") and non-integers become
@@ -93,12 +102,7 @@ parts AS (
 blk AS MATERIALIZED (
   SELECT src_path, agent, signal,
     seg[-1] AS fname, seg[-2] AS path_session_raw, seg[-3] AS path_account, seg[-4] AS path_serial,
-    -- upload time from the filename: <YYYYMMDD_HHMMSS.mmm>_<uuid>_... (minted by our exporter,
-    -- UTC); NULL if it isn't a valid time
-    TRY_CAST(regexp_replace(
-      regexp_extract(seg[-1], '^([0-9]{8}_[0-9]{6}\.[0-9]{3})_', 1),
-      '^([0-9]{4})([0-9]{2})([0-9]{2})_([0-9]{2})([0-9]{2})([0-9]{2})', '\1-\2-\3 \4:\5:\6')
-      AS TIMESTAMP) AS upload_ts,
+    tf_upload_ts(seg[-1]) AS upload_ts,
     tf_attr_map(tf_list(b, '$.resource.attributes')) AS res,
     CASE WHEN tf_has(b, '$.scopeLogs') THEN tf_list(b, '$.scopeLogs')
          ELSE tf_list(b, '$.scopeSpans') END AS scopes
@@ -223,8 +227,8 @@ FROM agent_events_base e LEFT JOIN llm_model_prices p ON p.model_key = e.model;
 BEGIN TRANSACTION;
 INSERT INTO agent_events_base FROM new_rows;
 INSERT INTO loaded_files SELECT path FROM files WHERE path NOT IN (SELECT path FROM loaded_files);
-DELETE FROM agent_events_base WHERE source_object NOT IN (SELECT path FROM files);
-DELETE FROM loaded_files WHERE path NOT IN (SELECT path FROM files);
+DELETE FROM agent_events_base WHERE upload_ts < getvariable('cutoff');
+DELETE FROM loaded_files WHERE tf_upload_ts(parse_filename(path)) < getvariable('cutoff');
 COMMIT;
 
 SELECT len(coalesce(getvariable('new_files'), [])); -- files loaded, for duckdb_sync.sh's summary

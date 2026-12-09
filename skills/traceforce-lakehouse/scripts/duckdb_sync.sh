@@ -14,6 +14,7 @@
 #   Windows %LOCALAPPDATA%\traceforce\lakehouse\
 #   Linux   ${XDG_CACHE_HOME:-~/.cache}/traceforce/lakehouse/
 # TRACEFORCE_LAKEHOUSE_DIR and TRACEFORCE_LAKEHOUSE_CACHE override them (tests).
+# It keeps the last 30 days of telemetry, by the upload time in each file's name.
 #
 # Exit codes: 0 synced; 1 the telemetry load failed (the database is unchanged by it); 3 no Scout
 # folder; 4 no duckdb 1.3 or newer.

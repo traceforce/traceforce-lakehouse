@@ -82,7 +82,7 @@ Accepted differences from `expected/`, listed in each runner:
 | DuckDB | Characters outside the Basic Multilingual Plane (emoji) are written as UTF-8 in `attrs_json`, as on Databricks, and doubles in attribute text as plain decimals (`0.0001`, where AWS writes `1.0E-4`). Same values. |
 | DuckDB | The malformed newest snapshot doesn't fail the sync: the table keeps its rows and the other tables still load. `run_duckdb.py` checks that the table is unchanged. |
 | DuckDB | Snapshots come from Scout's `snapshot/<gen>/` folder, not dated export folders, so the window and future-date checks on snapshots don't apply; `run_duckdb.py` builds each generation from the file the cloud mirrors pick. Each table takes its file's column types as DuckDB infers them, so only the ids are compared. |
-| DuckDB | Telemetry has no lookback window: the local load reads every file Scout keeps (30 days). `run_duckdb.py` lays out only the upload days AWS's 3-day lookback reads. |
+| DuckDB | Telemetry has no 3-day lookback: the local load keeps the last 30 days, by the upload time in each file's name. `run_duckdb.py` lays out only the upload days AWS's 3-day lookback reads. |
 | AWS | A newest snapshot with rows but no ids deletes every mirror row: AWS's delete guard checks the whole 7-day window, not the newest file. The Databricks and Snowflake SQL scope it to the newest file. `run_trino.py` reports this rather than failing. |
 | AWS (simulation only) | Trino's `OPENX_JSON` reads a malformed line as an all-NULL row, so the malformed snapshot doesn't fail the run there; Athena's OpenX SerDe fails it (`ignore.malformed.json` defaults to false). `run_trino.py` checks only that the mirror is unchanged. |
 
