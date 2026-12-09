@@ -15,10 +15,12 @@ lists it with no file (the table stays empty). llm_model_prices is a file in eve
 the rows the other runners seed. The load window is 3 days (TRACEFORCE_LAKEHOUSE_DAYS=3), the
 lookback expected/ assumes.
 
-Also checks: a re-run loads nothing new; a generation already loaded isn't read again; the broken
-and the malformed newest snapshots change nothing (locally the sync succeeds and keeps the table,
-where the cloud mirror run fails on the malformed one); a shorter window deletes the older rows and
-forgets their files.
+Also checks: Scout's *.tmp files are never read; an empty or cut-short gzip (telemetry or snapshot)
+is skipped without blocking the rest; a re-run loads nothing new; a generation already loaded isn't
+read again; the broken and the malformed newest snapshots change nothing (locally the sync succeeds
+and keeps the table, where the cloud mirror run fails on the malformed one), including a malformed
+line among valid rows; a shorter window deletes the older rows and forgets their files; a database
+built by other load SQL is rebuilt.
 """
 import glob
 import gzip
@@ -76,7 +78,11 @@ def generation(root, exports, gen, tokens):
     tables.append({"name": g.PRICES_TABLE, "scope": "global", "etag": gen})
     json.dump({"generated_at": "2026-01-01T00:00:00Z", "tables": tables},
               open(os.path.join(d, "manifest.json"), "w"))
-    # as Scout writes it: complete, then renamed into place
+    point_current(root, gen)
+
+
+def point_current(root, gen):
+    """snapshot/current as Scout writes it: complete, then renamed into place."""
     tmp = os.path.join(root, "snapshot", ".current.tmp")
     open(tmp, "w").write(gen + "\n")
     os.replace(tmp, os.path.join(root, "snapshot", "current"))
@@ -99,6 +105,7 @@ def main():
             r = subprocess.run(["bash", SYNC], env=env, capture_output=True, text=True)
             if r.returncode != 0 or r.stdout:
                 raise SystemExit(f"duckdb_sync.sh exited {r.returncode}: {r.stdout}{r.stderr}")
+            return r.stderr
 
         def events():
             return g.normalise(dump(db, "agent_events", g.AGENT_EVENTS), g.AGENT_EVENTS, tokens,
@@ -113,6 +120,15 @@ def main():
         os.makedirs(root)
         g.lay_out(staging, tokens, phase=1)
         shutil.move(os.path.join(staging, "telemetry"), os.path.join(root, "telemetry"))
+        # Next to a real file of today: Scout's temp copy of it (never read), an empty file (left
+        # by a power loss before the rename reached the disk) and one cut short (skipped, not
+        # blocking the rest).
+        real = sorted(glob.glob(os.path.join(root, "telemetry", "*", f"dt={tokens['@D0@']}", "**",
+                                             "*.json.gz"), recursive=True))[0]
+        data = open(real, "rb").read()
+        open(real + ".tmp", "wb").write(data)
+        open(os.path.join(os.path.dirname(real), "empty_logs.json.gz"), "wb").close()
+        open(os.path.join(os.path.dirname(real), "cut_logs.json.gz"), "wb").write(data[:len(data) // 2])
         generation(root, exports, "gen-1", tokens)
         sync()
         ev = events()
@@ -146,10 +162,24 @@ def main():
         if mirror(g.MIRROR_TABLE) != mirrored:
             print("the malformed newest snapshot changed the mirror")
             bad += 1
+        # gen-5: agents has a valid row and a malformed line; agent_conversation_files is cut short.
+        # Both tables keep their rows; the other tables still load.
+        gen5 = os.path.join(root, "snapshot", "gen-5")
+        shutil.copytree(os.path.join(root, "snapshot", "gen-4"), gen5)
+        with gzip.open(os.path.join(gen5, f"{g.MIRROR_TABLE}.jsonl.gz"), "wt") as f:
+            f.write('{"id": "a9"}\nnot json\n')
+        acf = os.path.join(gen5, "agent_conversation_files.jsonl.gz")
+        acf_data = open(acf, "rb").read()
+        open(acf, "wb").write(acf_data[:len(acf_data) // 2])
+        point_current(root, "gen-5")
+        sync()
+        if mirror(g.MIRROR_TABLE) != mirrored:
+            print("a malformed line among valid rows changed the mirror")
+            bad += 1
         others = {t: mirror(t) for t in g.OTHER_MIRRORS}
         state = {r["key"]: r["value"] for r in duckdb(db, "SELECT key, value FROM sync_state")}
-        if state.get("snapshot_generation") != "gen-4":
-            print(f"snapshot_generation is {state.get('snapshot_generation')}, expected gen-4")
+        if state.get("snapshot_generation") != "gen-5":
+            print(f"snapshot_generation is {state.get('snapshot_generation')}, expected gen-5")
             bad += 1
         # Retention: a 1-day window keeps only rows uploaded today or later (tomorrow, for fast
         # device clocks) and forgets the older files, so a wider window would load them again.
@@ -161,6 +191,11 @@ def main():
                                             "CAST(make_timestamp(epoch_us(now())) AS DATE)")[0]["n"]:
             print(f"1-day retention kept {len(events())} rows, expected {len(recent)}, "
                   "or kept older loaded_files entries")
+            bad += 1
+        subprocess.run(["duckdb", db, "-c", "UPDATE sync_state SET value = 'stale' WHERE key = 'schema_version'"],
+                       check=True, capture_output=True, env={**os.environ, "DUCKDB_AGENT_MODE": "0"})
+        if "rebuilt" not in sync() or events() != recent:
+            print("a database built by other load SQL wasn't rebuilt from Scout's folder")
             bad += 1
         print(f"agent_events {len(ev)} rows from {files} files ({len(recent)} rows, {kept} files after "
               f"a 1-day retention); {g.MIRROR_TABLE} {len(mirrored)} rows; "

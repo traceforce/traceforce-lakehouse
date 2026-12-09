@@ -103,11 +103,12 @@ def snapshot_sql():
     lines = [HEADER, """\
 -- Replace every export table from one snapshot generation, as one unit (one transaction).
 -- Variables (SET VARIABLE, from duckdb_sync.sh): gen_dir (<root>/snapshot/<gen>), gen (its name),
--- empty (an empty file, so the read never gets an empty file list).
+-- empty (an empty file, so the read never gets an empty file list), skip (files DuckDB couldn't
+-- read on an earlier try of this sync: their tables are kept).
 -- A table is replaced only when the manifest lists it, every line of its file is a JSON object
 -- and at least one row has an id; rows without an id are skipped, as the cloud mirrors skip them.
--- A missing, empty, broken (no row with an id) or malformed (a line that isn't a JSON object) file
--- keeps the table as it was. Values are cast as the cloud mirrors
+-- A missing, empty, unreadable, broken (no row with an id) or malformed (a line that isn't a JSON
+-- object) file keeps the table as it was. Values are cast as the cloud mirrors
 -- do: numbers that don't fit the column, and timestamps that aren't ISO 8601, become NULL.
 -- A manifest that is missing or not JSON fails the run: nothing changes and the generation is
 -- tried again on the next sync.
@@ -127,7 +128,8 @@ SELECT DISTINCT unnest(json_extract_string(content, '$.tables[*].name')) AS tbl
 FROM read_text(getvariable('gen_dir') || '/manifest.json')
 WHERE CASE WHEN json_valid(content) THEN true ELSE error('traceforce: manifest.json is not JSON') END;
 
-SET VARIABLE snap_files = (SELECT list(file) FROM glob(getvariable('gen_dir') || '/*.jsonl.gz'));
+SET VARIABLE snap_files = (SELECT list(file) FROM glob(getvariable('gen_dir') || '/*.jsonl.gz')
+                           WHERE NOT list_contains(getvariable('skip'), replace(file, '\\', '/')));
 CREATE OR REPLACE TEMP TABLE snap_rows AS
 SELECT regexp_extract(replace(filename, '\\', '/'), '/([^/]+)\\.jsonl\\.gz$', 1) AS tbl, json AS doc
 FROM read_ndjson_objects(

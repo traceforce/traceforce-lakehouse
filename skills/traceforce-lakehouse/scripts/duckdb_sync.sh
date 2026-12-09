@@ -91,6 +91,29 @@ run() {
   duckdb -bail -batch -noheader -list "$DB" ${args[@]+"${args[@]}"} -f "$SQL_DIR/$file" | tail -n 1
 }
 
+# load FILE [SET VARIABLE ...]: run FILE. A gzip DuckDB can't read (empty or cut short, e.g. by a
+# power loss before Scout's rename reached the disk) fails the whole run, so run it again with that
+# file in the skip list: one bad file can't block the rest.
+ERRF="$(mktemp)"
+trap 'rm -f "$ERRF"' EXIT
+load() {
+  local skip=() list out bad s
+  while :; do
+    list=""
+    for s in ${skip[@]+"${skip[@]}"}; do list+="${list:+, }$(lit "$s")"; done
+    if out="$(run "$@" "skip = CAST([$list] AS VARCHAR[])" 2>"$ERRF")"; then
+      printf '%s' "$out"
+      return 0
+    fi
+    bad="$(sed -nE 's/^IO Error: .*GZIP stream: (.*)$/\1/p' "$ERRF" | head -n 1)"
+    bad="${bad//\\//}"
+    for s in ${skip[@]+"${skip[@]}"}; do [[ "$s" == "$bad" ]] && bad=""; done
+    if [[ "$bad" != "$ROOT/"* ]]; then cat "$ERRF" >&2; return 1; fi
+    skip+=("$bad")
+    echo "-- local lakehouse: skipped $bad (not a readable gzip file)" >&2
+  done
+}
+
 # Tables and the version check. A database built by other load SQL (or one this duckdb can't
 # open) is a stale cache: delete it and build a new one from Scout's folder.
 if ! ERR="$(run schema.sql 2>&1 >/dev/null)"; then
@@ -104,7 +127,7 @@ if ! ERR="$(run schema.sql 2>&1 >/dev/null)"; then
   fi
 fi
 
-NEW="$(run telemetry.sql "root = $(lit "$ROOT")" "days = $DAYS" "empty = $(lit "$EMPTY")")"
+NEW="$(load telemetry.sql "root = $(lit "$ROOT")" "days = $DAYS" "empty = $(lit "$EMPTY")")"
 if [[ "$NEW" != "0" ]]; then echo "-- local lakehouse: loaded $NEW new telemetry files" >&2; fi
 
 # The snapshot: the generation named by snapshot/current, loaded as a unit, once.
@@ -115,7 +138,7 @@ if [[ -f "$CURRENT" ]]; then
     LAST="$(duckdb -batch -noheader -list "$DB" \
       -c "SELECT value FROM sync_state WHERE key = 'snapshot_generation'")"
     if [[ "$GEN" != "$LAST" ]]; then
-      SNAP="$(run snapshot.sql "gen_dir = $(lit "$ROOT/snapshot/$GEN")" "gen = $(lit "$GEN")" \
+      SNAP="$(load snapshot.sql "gen_dir = $(lit "$ROOT/snapshot/$GEN")" "gen = $(lit "$GEN")" \
         "empty = $(lit "$EMPTY")")"
       echo "-- local lakehouse: snapshot $GEN: ${SNAP%|*} tables replaced, ${SNAP#*|} kept (file missing, empty or invalid)" >&2
     fi

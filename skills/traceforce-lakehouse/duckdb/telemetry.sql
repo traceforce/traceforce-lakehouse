@@ -3,7 +3,8 @@
 -- the same values, checked by tests/golden/run_duckdb.py. Run by duckdb_sync.sh after schema.sql.
 -- Variables (SET VARIABLE): root (Scout's lakehouse folder, / separators, no trailing /), days (the
 -- load window and retention, in upload days), empty (an empty file, so the read never gets an
--- empty file list).
+-- empty file list), skip (files DuckDB couldn't read on an earlier try of this sync: recorded as
+-- loaded with no rows, so one bad file can't block the rest).
 -- Reads only <root>/telemetry/agent=<agent>/dt=<YYYYMMDD>/... Each file loads once (loaded_files,
 -- keyed by path): Scout writes every file complete (temp + rename), so a path seen is a file done.
 -- Window: upload days from today - (days - 1) to tomorrow (fast device clocks), UTC, as the cloud
@@ -113,8 +114,8 @@ CREATE OR REPLACE TEMP MACRO tf_attr_map(arr) AS CAST(map_from_entries(list_tran
 CREATE OR REPLACE TEMP MACRO tf_json_field(s, path) AS
   CASE WHEN json_valid(s) THEN json_extract_string(s, path) END;
 
--- New files in the window: telemetry/agent=<agent>/dt=<YYYYMMDD>/..., not yet loaded. Dot files
--- and *.tmp are skipped, in case a writer's temporary file sits next to the finished ones.
+-- New files in the window: telemetry/agent=<agent>/dt=<YYYYMMDD>/..., not yet loaded. Scout writes
+-- <name>.tmp next to the file and then renames it, so *.tmp is never read.
 CREATE OR REPLACE TEMP TABLE new_files AS
 WITH f AS (
   SELECT file, replace(file, '\', '/') AS path FROM glob(getvariable('troot') || '**')
@@ -123,13 +124,14 @@ WITH f AS (
                                                  '^agent=[^/]+/dt=([0-9]{8})/', 1), '%Y%m%d') AS dt
   FROM f
   WHERE starts_with(path, getvariable('troot'))
-    AND NOT regexp_matches(path, '/\.[^/]*$|\.tmp$')
+    AND NOT ends_with(path, '.tmp')
 )
 SELECT file, path, CAST(dt AS DATE) AS dt FROM r
 WHERE dt IS NOT NULL AND CAST(dt AS DATE) BETWEEN getvariable('first_day') AND getvariable('last_day')
   AND path NOT IN (SELECT path FROM loaded_files);
 
-SET VARIABLE new_files = (SELECT list(file ORDER BY file) FROM new_files);
+SET VARIABLE new_files = (SELECT list(file ORDER BY file) FROM new_files
+                          WHERE NOT list_contains(getvariable('skip'), path));
 
 -- One row per line; a line that isn't JSON is NULL and yields no rows, never an error.
 CREATE OR REPLACE TEMP TABLE new_docs AS

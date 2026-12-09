@@ -4,8 +4,8 @@
 -- version check below; duckdb_sync.sh then deletes it and builds a new one from Scout's folder.
 CREATE TABLE IF NOT EXISTS sync_state (key VARCHAR PRIMARY KEY, value VARCHAR);
 SELECT error('traceforce: schema version mismatch') FROM sync_state
-WHERE key = 'schema_version' AND value <> 'c2849ced1b2deed3';
-INSERT OR IGNORE INTO sync_state VALUES ('schema_version', 'c2849ced1b2deed3');
+WHERE key = 'schema_version' AND value <> 'c9833ce26ba3e218';
+INSERT OR IGNORE INTO sync_state VALUES ('schema_version', 'c9833ce26ba3e218');
 
 -- Raw telemetry files already loaded (path with / separators), so each loads once. dt is the
 -- file's upload day: entries older than the load window are dropped with their rows.
