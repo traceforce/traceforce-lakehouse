@@ -40,20 +40,6 @@ repos:
         always_run: true # also catches a commit that only deletes a reference file
         pass_filenames: false
 
-      # The local (DuckDB) lakehouse's table definitions and snapshot load are generated from
-      # columns.json and carry a hash of the load SQL (the schema version): regenerate them on
-      # every commit and fail if the staged copy differs.
-      - id: duckdb-sql
-        name: DuckDB load SQL matches columns.json
-        language: system
-        entry: >-
-          sh -c 'python3 tools/gen_duckdb_sql.py >/dev/null || exit 1;
-          d=skills/traceforce-lakehouse/duckdb;
-          if ! git diff --quiet -- "$d" || [ -n "$(git ls-files --others --exclude-standard -- "$d")" ]; then
-          echo "Regenerated $d: stage it and commit again."; exit 1; fi'
-        always_run: true
-        pass_filenames: false
-
       # The Databricks SQL must not depend on the session time zone. A script can't set it, so
       # the golden run (in a UTC session) can't catch a dependency: fail on convert_timezone(),
       # which round-trips through session-local time. Text after -- is ignored.

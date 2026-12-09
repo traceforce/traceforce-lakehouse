@@ -1,29 +1,19 @@
--- Load Scout's raw OTLP-JSON telemetry files into agent_events_base (the local lakehouse).
--- DuckDB port of terraform/azure/databricks/sql/ingest_agent_events.sql.tftpl: the same rows and
--- the same values, checked by tests/golden/run_duckdb.py. Run by duckdb_sync.sh after schema.sql.
--- Variables (SET VARIABLE): root (Scout's lakehouse folder, / separators, no trailing /), days (the
--- load window and retention, in upload days), empty (an empty file, so the read never gets an
--- empty file list), skip (files DuckDB couldn't read on an earlier try of this sync: recorded as
--- loaded with no rows, so one bad file can't block the rest).
--- Reads only <root>/telemetry/agent=<agent>/dt=<YYYYMMDD>/... Each file loads once (loaded_files,
--- keyed by path): Scout writes every file complete (temp + rename), so a path seen is a file done.
--- Window: upload days from today - (days - 1) to tomorrow (fast device clocks), UTC, as the cloud
--- ingest's lookback; a file dated later loads once its day is in the window. Rows uploaded before
--- the window, and their loaded_files entries, are deleted on every run.
--- cost_usd here is only the agent's own figure: the agent_events view (schema.sql) adds the
--- list-price estimate at query time.
--- Each line of a file is one document. One row per log record / span. Attribute values keep their
--- OTLP encoding for arrays and kvlists; scalars are decoded to text as AWS does (a JSON number with
--- a fraction or exponent as Java prints a double). Attribute maps are built with sorted keys (first
--- value wins on a duplicate key), so the JSON text matches AWS's CAST(MAP AS JSON).
--- One transaction: a failed run changes nothing and loads the same files next time.
-BEGIN TRANSACTION;
-
--- "Now" and today in UTC, without the session time zone.
-SET VARIABLE now_utc = make_timestamp(epoch_us(get_current_timestamp()));
-SET VARIABLE first_day = CAST(getvariable('now_utc') AS DATE) - CAST(getvariable('days') AS INTEGER) + 1;
-SET VARIABLE last_day = CAST(getvariable('now_utc') AS DATE) + 1;
+-- Load Scout's new raw OTLP-JSON telemetry files into agent_events_base, and drop the rows of files
+-- Scout has deleted (it keeps 30 days), so the database holds what Scout's folder holds.
+-- A DuckDB port of terraform/azure/databricks/sql/ingest_agent_events.sql.tftpl: the same rows and
+-- values, checked by tests/golden/run_duckdb.py. Run by duckdb_sync.sh, which sets root (Scout's
+-- folder, / separators) and empty (an empty file: read_ndjson_objects needs at least one).
+-- Attribute values keep their OTLP encoding for arrays and kvlists; scalars are decoded to text as
+-- AWS does. Attribute maps have sorted keys (first value wins on a duplicate key), so the JSON text
+-- matches AWS's CAST(MAP AS JSON).
 SET VARIABLE troot = getvariable('root') || '/telemetry/';
+CREATE TABLE IF NOT EXISTS loaded_files (path VARCHAR PRIMARY KEY);
+
+-- Scout writes <name>.tmp and then renames it, so the glob only sees complete files.
+CREATE OR REPLACE TEMP TABLE files AS
+SELECT file, replace(file, '\', '/') AS path
+FROM glob(getvariable('troot') || 'agent=*/dt=*/**/*.json.gz');
+SET VARIABLE new_files = (SELECT list(file) FROM files WHERE path NOT IN (SELECT path FROM loaded_files));
 
 -- OTLP nanoseconds (JSON text) to UTC TIMESTAMP: 0 (OTLP's "unknown") and non-integers become
 -- NULL; rounds to the nearest microsecond, as AWS's timestamp(6) cast does.
@@ -35,40 +25,9 @@ CREATE OR REPLACE TEMP MACRO tf_ns_ts(ns) AS CASE
 CREATE OR REPLACE TEMP MACRO tf_bigint(s) AS
   CASE WHEN regexp_full_match(s, '[+-]?[0-9]+') THEN TRY_CAST(s AS BIGINT) END;
 
--- A double as Java's Double.toString prints it (AWS's JSON functions): plain between 1e-3 and 1e7
--- (always with a fraction, 1.0), else d.dddE<n>. Built from DuckDB's shortest round-trip text:
--- tf_jd_digits are its significant digits, tf_jd_point where the decimal point falls in them.
-CREATE OR REPLACE TEMP MACRO tf_jd_mant(s) AS regexp_extract(s, '^[0-9.]+');
-CREATE OR REPLACE TEMP MACRO tf_jd_digits(s) AS rtrim(ltrim(replace(tf_jd_mant(s), '.', ''), '0'), '0');
-CREATE OR REPLACE TEMP MACRO tf_jd_point(s) AS
-  length(split_part(tf_jd_mant(s), '.', 1))
-  + coalesce(TRY_CAST(regexp_extract(s, 'e([-+]?[0-9]+)$', 1) AS INTEGER), 0)
-  - (length(replace(tf_jd_mant(s), '.', '')) - length(ltrim(replace(tf_jd_mant(s), '.', ''), '0')));
-CREATE OR REPLACE TEMP MACRO tf_jd_fmt(dg, p, plain) AS CASE
-  WHEN plain AND p <= 0 THEN '0.' || repeat('0', -p) || dg
-  WHEN plain AND p >= length(dg) THEN dg || repeat('0', p - length(dg)) || '.0'
-  WHEN plain THEN left(dg, p) || '.' || substr(dg, p + 1)
-  ELSE left(dg, 1) || '.' || CASE WHEN length(dg) = 1 THEN '0' ELSE substr(dg, 2) END
-       || 'E' || CAST(p - 1 AS VARCHAR) END;
-CREATE OR REPLACE TEMP MACRO tf_java_double(d) AS CASE
-  WHEN isnan(d) THEN 'NaN'
-  WHEN isinf(d) THEN CASE WHEN d > 0 THEN 'Infinity' ELSE '-Infinity' END
-  WHEN d = 0 THEN CASE WHEN CAST(d AS VARCHAR) LIKE '-%' THEN '-0.0' ELSE '0.0' END
-  ELSE CASE WHEN d < 0 THEN '-' ELSE '' END
-       || tf_jd_fmt(tf_jd_digits(CAST(abs(d) AS VARCHAR)), tf_jd_point(CAST(abs(d) AS VARCHAR)),
-                    abs(d) >= 1e-3 AND abs(d) < 1e7) END;
-
--- One JSON scalar to text, as AWS's json_extract_scalar: strings unquoted, booleans and integers
--- as written, other numbers as Java doubles; null, arrays and objects are NULL.
-CREATE OR REPLACE TEMP MACRO tf_scalar(v) AS CASE json_type(v)
-  WHEN 'VARCHAR' THEN json_extract_string(v, '$')
-  WHEN 'BOOLEAN' THEN json_extract_string(v, '$')
-  WHEN 'BIGINT' THEN json_extract_string(v, '$')
-  WHEN 'UBIGINT' THEN json_extract_string(v, '$')
-  -- an integer too big for 64 bits keeps its digits
-  WHEN 'DOUBLE' THEN CASE WHEN regexp_full_match(json_extract_string(v, '$'), '-?[0-9]+')
-                          THEN json_extract_string(v, '$') ELSE tf_java_double(CAST(v AS DOUBLE)) END
-  END;
+-- One JSON scalar to text, as AWS's json_extract_scalar; null, arrays and objects are NULL.
+CREATE OR REPLACE TEMP MACRO tf_scalar(v) AS
+  CASE WHEN json_type(v) NOT IN ('NULL', 'ARRAY', 'OBJECT') THEN json_extract_string(v, '$') END;
 
 -- Present and not JSON null.
 CREATE OR REPLACE TEMP MACRO tf_has(v, path) AS coalesce(json_type(v, path), 'NULL') <> 'NULL';
@@ -114,43 +73,22 @@ CREATE OR REPLACE TEMP MACRO tf_attr_map(arr) AS CAST(map_from_entries(list_tran
 CREATE OR REPLACE TEMP MACRO tf_json_field(s, path) AS
   CASE WHEN json_valid(s) THEN json_extract_string(s, path) END;
 
--- New files in the window: telemetry/agent=<agent>/dt=<YYYYMMDD>/..., not yet loaded. Scout writes
--- <name>.tmp next to the file and then renames it, so *.tmp is never read.
-CREATE OR REPLACE TEMP TABLE new_files AS
-WITH f AS (
-  SELECT file, replace(file, '\', '/') AS path FROM glob(getvariable('troot') || '**')
-), r AS (
-  SELECT file, path, try_strptime(regexp_extract(substr(path, length(getvariable('troot')) + 1),
-                                                 '^agent=[^/]+/dt=([0-9]{8})/', 1), '%Y%m%d') AS dt
-  FROM f
-  WHERE starts_with(path, getvariable('troot'))
-    AND NOT ends_with(path, '.tmp')
-)
-SELECT file, path, CAST(dt AS DATE) AS dt FROM r
-WHERE dt IS NOT NULL AND CAST(dt AS DATE) BETWEEN getvariable('first_day') AND getvariable('last_day')
-  AND path NOT IN (SELECT path FROM loaded_files);
-
-SET VARIABLE new_files = (SELECT list(file ORDER BY file) FROM new_files
-                          WHERE NOT list_contains(getvariable('skip'), path));
-
--- One row per line; a line that isn't JSON is NULL and yields no rows, never an error.
-CREATE OR REPLACE TEMP TABLE new_docs AS
-SELECT replace(filename, '\', '/') AS src_path, json AS doc
-FROM read_ndjson_objects(
-  list_concat(coalesce(getvariable('new_files'), CAST([] AS VARCHAR[])), [getvariable('empty')]),
-  filename = true, ignore_errors = true, maximum_object_size = 268435456)
-WHERE replace(filename, '\', '/') <> replace(getvariable('empty'), '\', '/')
-  AND json IS NOT NULL AND json_type(json) = 'OBJECT';
-
-INSERT INTO agent_events_base
-WITH parts AS (
+-- One row per log record / span. A line that isn't a JSON object yields no rows, never an error.
+CREATE OR REPLACE TEMP TABLE new_rows AS
+WITH docs AS (
+  SELECT replace(filename, '\', '/') AS src_path, json AS doc
+  FROM read_ndjson_objects(coalesce(getvariable('new_files'), []) || [getvariable('empty')],
+                           filename = true, ignore_errors = true, maximum_object_size = 268435456)
+  WHERE json_type(json) = 'OBJECT'
+),
+parts AS (
   SELECT src_path, string_split(src_path, '/') AS seg,
     -- the agent folder directly under the telemetry root (an email folder may contain =)
     regexp_extract(substr(src_path, length(getvariable('troot')) + 1), '^agent=([^/]+)/', 1) AS agent,
     CASE WHEN tf_has(doc, '$.resourceLogs') THEN 'log' ELSE 'span' END AS signal,
     CASE WHEN tf_has(doc, '$.resourceLogs') THEN tf_list(doc, '$.resourceLogs')
          ELSE tf_list(doc, '$.resourceSpans') END AS blocks
-  FROM new_docs
+  FROM docs
 ),
 blk AS MATERIALIZED (
   SELECT src_path, agent, signal,
@@ -254,7 +192,7 @@ flat AS (
       ('gen_ai.input.messages', 'gen_ai.output.messages',
        'gen_ai.tool.call.arguments', 'gen_ai.tool.call.result')))) AS VARCHAR) AS attrs_json,
     CAST(to_json(res) AS VARCHAR)                                            AS resource_json,
-    getvariable('now_utc')                                                   AS ingested_at,
+    make_timestamp(epoch_us(get_current_timestamp()))                        AS ingested_at,
     tf_bigint(coalesce(a['cache_creation_tokens'], a['gen_ai.usage.cache_write.input_tokens'],
                        a['gen_ai.usage.cache_creation.input_tokens'],
                        a['cache_write_token_count']))                        AS cache_write_tokens
@@ -263,17 +201,30 @@ flat AS (
 SELECT * FROM flat
 WHERE ts IS NOT NULL; -- a record with no time and a filename without one is dropped, never given a fabricated time
 
-INSERT INTO loaded_files
-SELECT n.path, n.dt, getvariable('now_utc'), count(e.source_object)
-FROM new_files n LEFT JOIN agent_events_base e ON e.source_object = n.path
-GROUP BY n.path, n.dt;
+CREATE TABLE IF NOT EXISTS agent_events_base AS FROM new_rows LIMIT 0;
+CREATE TABLE IF NOT EXISTS llm_model_prices (model_key VARCHAR, input_usd_per_mtok DOUBLE,
+  cache_read_usd_per_mtok DOUBLE, cache_write_usd_per_mtok DOUBLE, output_usd_per_mtok DOUBLE);
 
--- Retention: the load window is all the local lakehouse keeps.
-DELETE FROM agent_events_base
-WHERE coalesce(upload_ts, ingested_at) < CAST(getvariable('first_day') AS TIMESTAMP);
-DELETE FROM loaded_files WHERE dt < getvariable('first_day');
+-- cost_usd: the agent's own figure, else an estimate at list price (exact model match), as the
+-- cloud ingest computes it. invoke_agent repeats its children's usage, so it is never priced;
+-- Copilot bills in AI credits, so its cost is reported or NULL, never estimated.
+CREATE OR REPLACE VIEW agent_events AS
+SELECT e.* EXCLUDE (cache_write_tokens) REPLACE (coalesce(e.cost_usd,
+  CASE WHEN e.operation IS DISTINCT FROM 'invoke_agent' AND e.agent_type != 'github_copilot'
+       AND e.input_tokens IS NOT NULL THEN
+    (e.input_tokens * p.input_usd_per_mtok
+     + coalesce(e.cache_read_tokens, 0) * coalesce(p.cache_read_usd_per_mtok, p.input_usd_per_mtok)
+     + coalesce(e.cache_write_tokens, 0) * coalesce(p.cache_write_usd_per_mtok, p.input_usd_per_mtok)
+     + coalesce(e.output_tokens, 0) * p.output_usd_per_mtok) / 1e6
+  END) AS cost_usd)
+FROM agent_events_base e LEFT JOIN llm_model_prices p ON p.model_key = e.model;
 
+-- One transaction: rows and their files are recorded together, so no file loads twice.
+BEGIN TRANSACTION;
+INSERT INTO agent_events_base FROM new_rows;
+INSERT INTO loaded_files SELECT path FROM files WHERE path NOT IN (SELECT path FROM loaded_files);
+DELETE FROM agent_events_base WHERE source_object NOT IN (SELECT path FROM files);
+DELETE FROM loaded_files WHERE path NOT IN (SELECT path FROM files);
 COMMIT;
 
--- For duckdb_sync.sh's summary: files loaded by this run.
-SELECT count(*) FROM new_files;
+SELECT len(coalesce(getvariable('new_files'), [])); -- files loaded, for duckdb_sync.sh's summary

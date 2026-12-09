@@ -1,146 +1,100 @@
 #!/usr/bin/env bash
-# Bring the local (trial) lakehouse up to date from Scout's on-device lakehouse folder: load new
-# raw telemetry, swap in a new metadata snapshot, and drop data older than the window. Needs the
-# duckdb CLI. Prints what it loaded, if anything, on stderr ("-- local lakehouse: ..."); nothing on
-# stdout.
+# Bring the local (trial) lakehouse up to date from Scout's on-device lakehouse folder, then print
+# the database's path (stdout). Needs the duckdb CLI, 1.3 or newer. What it loaded goes to stderr.
 #
-#   duckdb_sync.sh
+#   DB="$(duckdb_sync.sh)" && duckdb -readonly "$DB" -c "SELECT count(*) FROM agent_events"
 #
-# Scout's folder (read only; only telemetry/ and snapshot/ are read, never findings/ or anything
-# else):
+# Scout's folder (read only: telemetry/ and snapshot/):
 #   macOS   /Library/Application Support/Traceforce/lakehouse
 #   Windows C:\ProgramData\Traceforce\lakehouse
 #   Linux   /var/lib/traceforce/lakehouse
-# The database is a per-user cache, rebuilt from that folder whenever the load SQL changes:
-#   macOS   ~/Library/Caches/traceforce/lakehouse/lakehouse.duckdb
-#   Windows %LOCALAPPDATA%\traceforce\lakehouse\lakehouse.duckdb
-#   Linux   ${XDG_CACHE_HOME:-~/.cache}/traceforce/lakehouse/lakehouse.duckdb
-# Optional:
-#   TRACEFORCE_LAKEHOUSE_DIR   Scout's folder (tests)
-#   TRACEFORCE_LAKEHOUSE_DB    the database file (tests)
-#   TRACEFORCE_LAKEHOUSE_DAYS  upload days kept (default 30; the golden test uses 3)
+# The database is a per-user cache, named after this load code and the duckdb version, so a
+# change to either builds a new one from Scout's folder:
+#   macOS   ~/Library/Caches/traceforce/lakehouse/
+#   Windows %LOCALAPPDATA%\traceforce\lakehouse\
+#   Linux   ${XDG_CACHE_HOME:-~/.cache}/traceforce/lakehouse/
+# TRACEFORCE_LAKEHOUSE_DIR and TRACEFORCE_LAKEHOUSE_CACHE override them (tests).
 #
-# Exit codes: 0 synced; 1 a load failed (the database is unchanged by it); 3 no Scout folder;
-# 4 duckdb is not installed or older than 1.3.
+# Exit codes: 0 synced; 1 the telemetry load failed (the database is unchanged by it); 3 no Scout
+# folder; 4 no duckdb 1.3 or newer.
 set -euo pipefail
 
-HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-SQL_DIR="$(cd "$HERE/../duckdb" && pwd)"
-# duckdb 2.x renders output for coding agents when it detects one; this script reads plain text.
-export DUCKDB_AGENT_MODE=0
+SQL="$(cd "$(dirname "${BASH_SOURCE[0]}")/../duckdb" && pwd)/telemetry.sql"
+export DUCKDB_AGENT_MODE=0 # duckdb 2.x formats output for coding agents; this script reads text
 
-windows() { case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) return 0 ;; *) return 1 ;; esac; }
-
-default_root() {
-  case "$(uname -s)" in
-    Darwin) echo "/Library/Application Support/Traceforce/lakehouse" ;;
-    MINGW*|MSYS*|CYGWIN*) echo "C:/ProgramData/Traceforce/lakehouse" ;;
-    *) echo "/var/lib/traceforce/lakehouse" ;;
-  esac
-}
-
-default_db() {
-  case "$(uname -s)" in
-    Darwin) echo "$HOME/Library/Caches/traceforce/lakehouse/lakehouse.duckdb" ;;
-    MINGW*|MSYS*|CYGWIN*) echo "${LOCALAPPDATA//\\//}/traceforce/lakehouse/lakehouse.duckdb" ;;
-    *) echo "${XDG_CACHE_HOME:-$HOME/.cache}/traceforce/lakehouse/lakehouse.duckdb" ;;
-  esac
-}
+case "$(uname -s)" in
+  Darwin) ROOT="/Library/Application Support/Traceforce/lakehouse"
+          CACHE="$HOME/Library/Caches/traceforce/lakehouse" ;;
+  MINGW*|MSYS*|CYGWIN*) ROOT="C:/ProgramData/Traceforce/lakehouse"
+          CACHE="${LOCALAPPDATA//\\//}/traceforce/lakehouse" ;;
+  *) ROOT="/var/lib/traceforce/lakehouse"
+     CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/traceforce/lakehouse" ;;
+esac
+ROOT="${TRACEFORCE_LAKEHOUSE_DIR:-$ROOT}"
+CACHE="${TRACEFORCE_LAKEHOUSE_CACHE:-$CACHE}"
 
 # Paths go to duckdb inside SQL text: / separators (Windows accepts them), no trailing /.
 native() {
   local p="$1"
-  if windows && command -v cygpath >/dev/null 2>&1; then p="$(cygpath -m "$p")"; fi
+  if command -v cygpath >/dev/null 2>&1; then p="$(cygpath -m "$p")"; fi
   p="${p//\\//}"
   printf '%s' "${p%/}"
 }
 lit() { printf "'%s'" "${1//\'/\'\'}"; } # SQL string literal
 
-ROOT="$(native "${TRACEFORCE_LAKEHOUSE_DIR:-$(default_root)}")"
-DB="${TRACEFORCE_LAKEHOUSE_DB:-$(default_db)}"
-DAYS="${TRACEFORCE_LAKEHOUSE_DAYS:-30}"
-EMPTY="$(native "$SQL_DIR/empty.txt")"
-
-if ! command -v duckdb >/dev/null 2>&1; then
-  echo "duckdb is not installed" >&2
-  exit 4
-fi
-# The load SQL uses DuckDB 1.3's lambda syntax.
-VERSION="$(duckdb -version 2>/dev/null | sed -nE 's/^v?([0-9]+)\.([0-9]+).*/\1 \2/p' | head -n 1)"
-read -r MAJOR MINOR <<<"${VERSION:-0 0}"
-if (( MAJOR < 1 || (MAJOR == 1 && MINOR < 3) )); then
-  echo "duckdb $(duckdb -version 2>/dev/null | head -n 1) is too old: the local lakehouse needs 1.3 or newer" >&2
+if ! duckdb -c "SELECT list_transform([1], lambda x: x)" >/dev/null 2>&1; then
+  echo "the local lakehouse needs the duckdb CLI, 1.3 or newer" >&2
   exit 4
 fi
 if [[ ! -d "$ROOT" ]]; then
   echo "no local lakehouse folder at $ROOT (Scout creates it on a trial device)" >&2
   exit 3
 fi
-if ! [[ "$DAYS" =~ ^[1-9][0-9]*$ ]]; then
-  echo "TRACEFORCE_LAKEHOUSE_DAYS must be a positive whole number of days" >&2
-  exit 2
-fi
-mkdir -p "$(dirname "$DB")"
+ROOT="$(native "$ROOT")"
+mkdir -p "$CACHE"
+DB="$CACHE/lakehouse-$(cat "$SQL" "${BASH_SOURCE[0]}" <(duckdb -version) | cksum | cut -d' ' -f1).duckdb"
+for f in "$CACHE"/lakehouse-*.duckdb*; do [[ "$f" == "$DB"* ]] || rm -f "$f"; done
+EMPTY="$CACHE/empty.json"
+ERR="$CACHE/sync.err"
+: > "$EMPTY"
 
-# run FILE [SET VARIABLE ...]: one SQL file in one duckdb process, stopping at the first error.
-# Prints the file's last result (its summary), if any.
-run() {
-  local file="$1"; shift
-  local args=() v
-  for v in "$@"; do args+=(-cmd "SET VARIABLE $v;"); done
-  duckdb -bail -batch -noheader -list "$DB" ${args[@]+"${args[@]}"} -f "$SQL_DIR/$file" | tail -n 1
-}
-
-# load FILE [SET VARIABLE ...]: run FILE. A gzip DuckDB can't read (empty or cut short, e.g. by a
-# power loss before Scout's rename reached the disk) fails the whole run, so run it again with that
-# file in the skip list: one bad file can't block the rest.
-ERRF="$(mktemp)"
-trap 'rm -f "$ERRF"' EXIT
-load() {
-  local skip=() list out bad s
-  while :; do
-    list=""
-    for s in ${skip[@]+"${skip[@]}"}; do list+="${list:+, }$(lit "$s")"; done
-    if out="$(run "$@" "skip = CAST([$list] AS VARCHAR[])" 2>"$ERRF")"; then
-      printf '%s' "$out"
-      return 0
-    fi
-    bad="$(sed -nE 's/^IO Error: .*GZIP stream: (.*)$/\1/p' "$ERRF" | head -n 1)"
-    bad="${bad//\\//}"
-    for s in ${skip[@]+"${skip[@]}"}; do [[ "$s" == "$bad" ]] && bad=""; done
-    if [[ "$bad" != "$ROOT/"* ]]; then cat "$ERRF" >&2; return 1; fi
-    skip+=("$bad")
-    echo "-- local lakehouse: skipped $bad (not a readable gzip file)" >&2
-  done
-}
-
-# Tables and the version check. A database built by other load SQL (or one this duckdb can't
-# open) is a stale cache: delete it and build a new one from Scout's folder.
-if ! ERR="$(run schema.sql 2>&1 >/dev/null)"; then
-  if grep -qE 'traceforce: schema version mismatch|not a valid DuckDB database|older version|newer version' <<<"$ERR"; then
-    rm -f "$DB" "$DB.wal"
-    run schema.sql >/dev/null
-    echo "-- local lakehouse: rebuilt for this version of the skill" >&2
-  else
-    echo "$ERR" >&2
-    exit 1
-  fi
-fi
-
-NEW="$(load telemetry.sql "root = $(lit "$ROOT")" "days = $DAYS" "empty = $(lit "$EMPTY")")"
+# New telemetry. A gzip DuckDB can't read (empty, or cut short by a power loss before Scout's
+# rename reached the disk) fails the load: record it as loaded and load again, so one bad file
+# can't block the rest.
+while ! NEW="$(duckdb -bail -batch -noheader -list "$DB" \
+    -cmd "SET VARIABLE root = $(lit "$ROOT"); SET VARIABLE empty = $(lit "$(native "$EMPTY")");" \
+    -f "$SQL" 2>"$ERR" | tail -n 1)"; do
+  BAD="$(sed -nE 's/^IO Error: .*GZIP stream: (.*)$/\1/p' "$ERR" | head -n 1)"
+  BAD="${BAD//\\//}"
+  if [[ "$BAD" != "$ROOT/telemetry/"* ]]; then cat "$ERR" >&2; exit 1; fi
+  duckdb -bail "$DB" -c "INSERT INTO loaded_files VALUES ($(lit "$BAD"))" # fails if already there
+  echo "-- local lakehouse: skipped $BAD (not a readable gzip file)" >&2
+done
 if [[ "$NEW" != "0" ]]; then echo "-- local lakehouse: loaded $NEW new telemetry files" >&2; fi
 
-# The snapshot: the generation named by snapshot/current, loaded as a unit, once.
-CURRENT="$ROOT/snapshot/current"
-if [[ -f "$CURRENT" ]]; then
-  GEN="$(tr -d '[:space:]' < "$CURRENT")"
-  if [[ -n "$GEN" && "$GEN" != *[/\\]* && "$GEN" != .* && -d "$ROOT/snapshot/$GEN" ]]; then
-    LAST="$(duckdb -batch -noheader -list "$DB" \
-      -c "SELECT value FROM sync_state WHERE key = 'snapshot_generation'")"
-    if [[ "$GEN" != "$LAST" ]]; then
-      SNAP="$(load snapshot.sql "gen_dir = $(lit "$ROOT/snapshot/$GEN")" "gen = $(lit "$GEN")" \
-        "empty = $(lit "$EMPTY")")"
-      echo "-- local lakehouse: snapshot $GEN: ${SNAP%|*} tables replaced, ${SNAP#*|} kept (file missing, empty or invalid)" >&2
-    fi
-  fi
+# The snapshot generation named by snapshot/current, once. Each <table>.jsonl.gz replaces its
+# table in one statement; a file that is unreadable, not JSON lines, or without a row with an id
+# fails that statement, which keeps the table as it was (duckdb goes on to the next one).
+GEN=""
+if [[ -f "$ROOT/snapshot/current" ]]; then GEN="$(tr -d '[:space:]' < "$ROOT/snapshot/current")"; fi
+if [[ -n "$GEN" && "$GEN" != *[/\\]* && "$GEN" != .* && -d "$ROOT/snapshot/$GEN" && "$GEN" != \
+    "$(duckdb -batch -noheader -list "$DB" -c "CREATE TABLE IF NOT EXISTS snapshot_generation (gen VARCHAR);
+                                               SELECT gen FROM snapshot_generation")" ]]; then
+  LOAD="" N=0
+  for f in "$ROOT/snapshot/$GEN"/*.jsonl.gz; do
+    t="$(basename "$f" .jsonl.gz)"
+    [[ -f "$f" && "$t" =~ ^[a-z0-9_]+$ ]] || continue
+    r="read_json_auto($(lit "$(native "$f")"), sample_size = -1)"
+    # agent_events prices usage from this table, so its columns are fixed: a missing one is NULL.
+    if [[ "$t" == llm_model_prices ]]; then r="read_json($(lit "$(native "$f")"), columns = {id: 'VARCHAR',
+      model_key: 'VARCHAR', input_usd_per_mtok: 'DOUBLE', cache_read_usd_per_mtok: 'DOUBLE',
+      cache_write_usd_per_mtok: 'DOUBLE', output_usd_per_mtok: 'DOUBLE'})"; fi
+    LOAD+="CREATE OR REPLACE TABLE \"$t\" AS FROM $r WHERE id IS NOT NULL AND (SELECT CASE WHEN
+      count(id) > 0 THEN true ELSE error('no row with an id') END FROM $r);"$'\n'
+    N=$((N + 1))
+  done
+  LOAD+="CREATE OR REPLACE TABLE snapshot_generation AS SELECT $(lit "$GEN") AS gen;"
+  KEPT="$(duckdb -batch "$DB" <<<"$LOAD" 2>&1 >/dev/null | grep -c ' Error: ' || true)"
+  echo "-- local lakehouse: snapshot $GEN: $((N - KEPT)) tables replaced, $KEPT kept (unreadable or invalid file)" >&2
 fi
+echo "$DB"
