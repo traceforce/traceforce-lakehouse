@@ -38,3 +38,23 @@ variable "query_members" {
   type        = list(string)
   default     = []
 }
+
+# --- Only with the AI finding reviewer (finding_reviewer.tf; the TraceForce console renders this) ---
+
+variable "finding_reviewer" {
+  description = "Runs the AI finding reviewer in this project. image is the reviewer image the console gives; traceforce_client_id is one of your TraceForce API clients (Settings > API Clients); region is where the job and its schedule run. Null = no reviewer."
+  type = object({
+    image                = string
+    traceforce_api_url   = string
+    traceforce_client_id = string
+    region               = optional(string, "us-central1")
+  })
+  default = null
+}
+
+variable "finding_reviewer_client_secret" {
+  description = "Client secret of that TraceForce API client. Kept in this project's Secret Manager and in the Terraform state."
+  type        = string
+  default     = null
+  sensitive   = true
+}

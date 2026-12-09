@@ -98,7 +98,7 @@ IAM resources in that account; deploy in the bucket's region.
    }
 
    module "traceforce_lakehouse" {
-     source      = "github.com/traceforce/traceforce-lakehouse//terraform/aws/athena?ref=1.10.0"
+     source      = "github.com/traceforce/traceforce-lakehouse//terraform/aws/athena?ref=1.11.0"
      logs_bucket = "acme-traceforce-logs"
      logs_prefix = "traceforce" # "" if TraceForce writes at the bucket root
 
@@ -233,7 +233,7 @@ Snowflake, `alarm_notification_email`), `create_glue_integration` (no Glue), and
    }
 
    module "traceforce_lakehouse" {
-     source      = "github.com/traceforce/traceforce-lakehouse//terraform/aws/snowflake?ref=1.10.0"
+     source      = "github.com/traceforce/traceforce-lakehouse//terraform/aws/snowflake?ref=1.11.0"
      logs_bucket = "acme-traceforce-logs"
      logs_prefix = "traceforce" # "" if TraceForce writes at the bucket root
 
@@ -379,7 +379,7 @@ APIs — in practice **project Owner**.
    }
 
    module "traceforce_lakehouse" {
-     source      = "github.com/traceforce/traceforce-lakehouse//terraform/gcp?ref=1.10.0"
+     source      = "github.com/traceforce/traceforce-lakehouse//terraform/gcp?ref=1.11.0"
      logs_bucket = "acme-traceforce-logs"
      logs_prefix = "traceforce" # "" if TraceForce writes at the bucket root
 
@@ -397,6 +397,23 @@ APIs — in practice **project Owner**.
    `traceforce_lakehouse` dataset.
 
    The first load runs within the hour and covers the last few days.
+
+**Optional: AI finding reviewer.** A Cloud Run job in this project reviews TraceForce findings with
+Claude on Vertex AI every 15 minutes, using the lakehouse session data. The TraceForce console renders
+the inputs. Add them to the module and apply:
+
+```hcl
+  finding_reviewer = {
+    image                = "<from the console>"
+    traceforce_api_url   = "https://api.traceforce.co"
+    traceforce_client_id = var.traceforce_client_id # one of your API clients (Settings > API Clients)
+  }
+  finding_reviewer_client_secret = var.traceforce_client_secret # kept in Secret Manager
+```
+
+Before the first run, enable Claude Sonnet 5.5 in [Vertex AI Model
+Garden](https://console.cloud.google.com/vertex-ai/model-garden) for this project. Terraform cannot
+accept the model's terms.
 
 </details>
 
@@ -494,7 +511,7 @@ APIs — in practice **project Owner**.
    }
 
    module "traceforce_lakehouse" {
-     source = "github.com/traceforce/traceforce-lakehouse//terraform/azure/snowflake?ref=1.10.0"
+     source = "github.com/traceforce/traceforce-lakehouse//terraform/azure/snowflake?ref=1.11.0"
 
      # Must be globally unique across all of Azure (storage account names share one namespace
      # account-wide) and stable for the life of the deployment: changing it later destroys and
@@ -684,7 +701,7 @@ The first load runs within the hour and covers the last few days.
    }
 
    module "traceforce_lakehouse" {
-     source = "github.com/traceforce/traceforce-lakehouse//terraform/azure/databricks?ref=1.10.0"
+     source = "github.com/traceforce/traceforce-lakehouse//terraform/azure/databricks?ref=1.11.0"
 
      # Must be globally unique across all of Azure (storage account names share one namespace
      # account-wide) and stable for the life of the deployment: changing it later destroys and
