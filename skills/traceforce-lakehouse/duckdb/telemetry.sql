@@ -202,8 +202,7 @@ flat AS (
                        a['cache_write_token_count']))                        AS cache_write_tokens
   FROM records
 )
-SELECT * FROM flat
-WHERE ts IS NOT NULL; -- a record with no time and a filename without one is dropped, never given a fabricated time
+SELECT * FROM flat;
 
 CREATE TABLE IF NOT EXISTS agent_events_base AS FROM new_rows LIMIT 0;
 CREATE TABLE IF NOT EXISTS llm_model_prices (model_key VARCHAR, input_usd_per_mtok DOUBLE,
