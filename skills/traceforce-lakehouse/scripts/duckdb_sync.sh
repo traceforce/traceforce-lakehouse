@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Bring the local (trial) lakehouse up to date from Scout's on-device lakehouse folder, then print
-# the database's path (stdout). Needs the duckdb CLI, 1.3 or newer. What it loaded goes to stderr.
+# Print the local (trial) lakehouse's database path (stdout), then bring it up to date from Scout's
+# on-device lakehouse folder. Needs the duckdb CLI, 1.3 or newer. What it loaded goes to stderr.
 #
 #   DB="$(duckdb_sync.sh)" && duckdb -readonly "$DB" -c "SELECT count(*) FROM agent_events"
 #
@@ -55,6 +55,7 @@ ROOT="$(native "$ROOT")"
 mkdir -p "$CACHE"
 DB="$CACHE/lakehouse-$(cat "$SQL" "${BASH_SOURCE[0]}" <(duckdb -version) | cksum | cut -d' ' -f1).duckdb"
 for f in "$CACHE"/lakehouse-*.duckdb*; do [[ "$f" == "$DB"* ]] || rm -f "$f"; done
+echo "$DB" # first, so a failed update still leaves what is loaded queryable
 EMPTY="$CACHE/empty.json"
 ERR="$CACHE/sync.err"
 : > "$EMPTY"
@@ -99,4 +100,3 @@ if [[ -n "$GEN" && "$GEN" != *[/\\]* && "$GEN" != .* && -d "$ROOT/snapshot/$GEN"
   KEPT="$(duckdb -batch "$DB" <<<"$LOAD" 2>&1 >/dev/null | grep -c ' Error: ' || true)"
   echo "-- local lakehouse: snapshot $GEN: $((N - KEPT)) tables replaced, $KEPT kept (unreadable or invalid file)" >&2
 fi
-echo "$DB"
