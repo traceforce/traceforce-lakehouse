@@ -44,13 +44,15 @@ native() {
 }
 lit() { printf "'%s'" "${1//\'/\'\'}"; } # SQL string literal
 
-if ! duckdb -c "SELECT list_transform([1], lambda x: x)" >/dev/null 2>&1; then
-  echo "the local lakehouse needs the duckdb CLI, 1.3 or newer" >&2
-  exit 4
-fi
+# The folder first: without one, this device has no local lakehouse, so the agent should ask which
+# engine to use, not have the user install duckdb.
 if [[ ! -d "$ROOT" ]]; then
   echo "no local lakehouse folder at $ROOT (Scout creates it on a trial device)" >&2
   exit 3
+fi
+if ! duckdb -c "SELECT list_transform([1], lambda x: x)" >/dev/null 2>&1; then
+  echo "the local lakehouse needs the duckdb CLI, 1.3 or newer" >&2
+  exit 4
 fi
 ROOT="$(native "$ROOT")"
 mkdir -p "$CACHE"

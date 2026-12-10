@@ -34,8 +34,11 @@ telemetry() {
 }
 COUNT="SELECT count(*) AS n FROM agent_events"
 
+mkdir -p "$W/no-duckdb" && printf '#!/bin/sh\nexit 1\n' > "$W/no-duckdb/duckdb" && chmod +x "$W/no-duckdb/duckdb"
 check "no Scout folder: exit 3" 3 "" "no local lakehouse folder" -- "$COUNT"
+PATH="$W/no-duckdb:$PATH" check "no Scout folder and no duckdb: exit 3, not 4" 3 "" "no local lakehouse folder" -- "$COUNT"
 telemetry 1
+PATH="$W/no-duckdb:$PATH" check "no duckdb: exit 4" 4 "" "needs the duckdb CLI" -- "$COUNT"
 check "first query loads the file" 0 $'n\n1' "loaded 1 new telemetry files" -- "$COUNT"
 telemetry 2
 check "a follow-up loads only the new file" 0 $'n\n2' "loaded 1 new telemetry files" -- "$COUNT"
