@@ -398,22 +398,25 @@ APIs — in practice **project Owner**.
 
    The first load runs within the hour and covers the last few days.
 
-**Optional: AI finding reviewer.** A Cloud Run job in this project reviews TraceForce findings with
-Claude on Vertex AI every 15 minutes, using the lakehouse session data. The TraceForce console renders
-the inputs. Add them to the module and apply:
+**Optional: AI finding reviewer.** A separate module: a Cloud Run job in the lakehouse's project reviews
+TraceForce findings with Gemini on Vertex AI every hour, using the lakehouse session data. The model is called
+in the lakehouse's multi-region, so the lakehouse must be in the US or the EU. The TraceForce console renders
+the inputs. Add the module next to the lakehouse module and apply:
 
 ```hcl
-  finding_reviewer = {
-    image                = "<from the console>"
-    traceforce_api_url   = "https://api.traceforce.co"
-    traceforce_client_id = var.traceforce_client_id # one of your API clients (Settings > API Clients)
-  }
-  finding_reviewer_client_secret = var.traceforce_client_secret # kept in Secret Manager
-```
+module "traceforce_finding_reviewer" {
+  source = "github.com/traceforce/traceforce-lakehouse//terraform/gcp-finding-reviewer?ref=1.11.0"
 
-Before the first run, enable Claude Sonnet 5.5 in [Vertex AI Model
-Garden](https://console.cloud.google.com/vertex-ai/model-garden) for this project. Terraform cannot
-accept the model's terms.
+  logs_bucket         = module.traceforce_lakehouse.logs_bucket
+  dataset_id          = module.traceforce_lakehouse.dataset_id
+  bigquery_connection = module.traceforce_lakehouse.bigquery_connection
+
+  image                    = "<from the console>"
+  traceforce_api_url       = "https://api.traceforce.co"
+  traceforce_client_id     = var.traceforce_client_id     # one of your API clients (Settings > API Clients)
+  traceforce_client_secret = var.traceforce_client_secret # kept in Secret Manager and the Terraform state
+}
+```
 
 </details>
 
