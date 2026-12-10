@@ -13,10 +13,11 @@ within the cloud mirrors' 8-day window. agent_events must match expected/ value 
 mirror table must hold expected/'s ids (DuckDB infers its column types, so values aren't compared).
 
 Also checks: Scout's *.tmp files are never read; an empty or cut-short gzip is skipped without
-blocking the rest; a re-run loads nothing; a generation already loaded isn't read again; a broken
-(no ids), malformed or cut-short snapshot file keeps its table; only the last 30 days are kept, by
-the upload time in each file's name; a database built by other load code is deleted; a price file
-without the price columns doesn't break the next sync.
+blocking the rest; a re-run loads nothing; a generation already loaded isn't read again; a table
+whose snapshot file is empty or missing is there, empty, with columns.json's columns and types; a
+broken (no ids), malformed or cut-short snapshot file keeps its table; only the last 30 days are
+kept, by the upload time in each file's name; a database built by other load code is deleted; a
+price file without the price columns doesn't break the next sync.
 """
 import datetime as dt
 import glob
@@ -33,6 +34,9 @@ import golden as g
 SYNC = os.path.join(g.REPO, "skills", "traceforce-lakehouse", "scripts", "duckdb_sync.sh")
 MIRROR_WINDOW = 8  # the cloud mirrors read snapshots dated today and the 7 days before
 ENV = {**os.environ, "DUCKDB_AGENT_MODE": "0"}
+# columns.json's types as DuckDB names them
+TYPES = {"string": "VARCHAR", "long": "BIGINT", "int": "INTEGER", "double": "DOUBLE",
+         "boolean": "BOOLEAN", "timestamp": "TIMESTAMP"}
 
 # Differences from AWS that are accepted; each cell must differ exactly as its rule allows.
 KNOWN = {
@@ -98,8 +102,6 @@ def main():
                                tokens, telemetry_root)
 
         def ids(t):
-            if not query(db, f"SELECT 1 FROM duckdb_tables() WHERE table_name = '{t}'"):
-                return []
             return [r["id"] for r in query(db, f'SELECT id FROM "{t}" ORDER BY id')]
 
         def loaded():
@@ -127,10 +129,22 @@ def main():
         open(os.path.join(os.path.dirname(real), name.format("e" * 8)), "wb").close()
         open(os.path.join(os.path.dirname(real), name.format("c" * 8)), "wb").write(data[:len(data) // 2])
         generation(root, exports, "gen-1", tokens)
+        gzip.open(os.path.join(root, "snapshot", "gen-1", "user_groups.jsonl.gz"), "wt").close()
         db = sync()
         ev = events()
         files = loaded()
         day1 = ids(g.MIRROR_TABLE)
+        # Tables gen-1 has no rows for (user_groups' file is empty; issue_type_controls and most
+        # others have no file) are there anyway, empty, with columns.json's columns and types.
+        cols = {}
+        for r in query(db, "SELECT table_name, column_name, data_type FROM duckdb_columns() "
+                           "ORDER BY column_index"):
+            cols.setdefault(r["table_name"], []).append(f"{r['column_name']}:{r['data_type']}")
+        for t, want in g.SCHEMA["export_tables"].items():
+            if t not in (g.MIRROR_TABLE, g.LONG_TABLE, g.PRICES_TABLE):  # rows loaded, types inferred
+                want = [f"{n}:{TYPES[ty]}" for n, ty in (c.split(":") for c in want)]
+                check(cols.get(t) == want and ids(t) == [],
+                      f"{t} is not an empty table with columns.json's columns: {cols.get(t)}")
         check(sync() == db and events() == ev and loaded() == files, "a re-run changed agent_events")
         # gen-1 again with different content: a generation already loaded is not read again
         with gzip.open(os.path.join(root, "snapshot", "gen-1", f"{g.MIRROR_TABLE}.jsonl.gz"), "wt") as f:

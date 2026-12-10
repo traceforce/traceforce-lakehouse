@@ -8,8 +8,8 @@
 #   macOS   /Library/Application Support/Traceforce/lakehouse
 #   Windows C:\ProgramData\Traceforce\lakehouse
 #   Linux   /var/lib/traceforce/lakehouse
-# The database is a per-user cache, named after this load code and the duckdb version, so a
-# change to either builds a new one from Scout's folder:
+# The database is a per-user cache, named after this load code, columns.json and the duckdb
+# version, so a change to any of them builds a new one from Scout's folder:
 #   macOS   ~/Library/Caches/traceforce/lakehouse/
 #   Windows %LOCALAPPDATA%\traceforce\lakehouse\
 #   Linux   ${XDG_CACHE_HOME:-~/.cache}/traceforce/lakehouse/
@@ -21,6 +21,7 @@
 set -euo pipefail
 
 SQL="$(cd "$(dirname "${BASH_SOURCE[0]}")/../duckdb" && pwd)/telemetry.sql"
+COLUMNS="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../terraform/schema" && pwd)/columns.json"
 export DUCKDB_AGENT_MODE=0 # duckdb 2.x formats output for coding agents; this script reads text
 
 case "$(uname -s)" in
@@ -53,11 +54,20 @@ if [[ ! -d "$ROOT" ]]; then
 fi
 ROOT="$(native "$ROOT")"
 mkdir -p "$CACHE"
-DB="$CACHE/lakehouse-$(cat "$SQL" "${BASH_SOURCE[0]}" <(duckdb -version) | cksum | cut -d' ' -f1).duckdb"
+DB="$CACHE/lakehouse-$(cat "$SQL" "$COLUMNS" "${BASH_SOURCE[0]}" <(duckdb -version) | cksum | cut -d' ' -f1).duckdb"
 for f in "$CACHE"/lakehouse-*.duckdb*; do [[ "$f" == "$DB"* ]] || rm -f "$f"; done
 EMPTY="$CACHE/empty.json"
 ERR="$CACHE/sync.err"
 : > "$EMPTY"
+
+# Every snapshot table, empty, with the cloud's columns: as in the cloud, a table whose file is
+# empty or missing still answers a query. A snapshot file with rows replaces it below.
+duckdb -batch -noheader -list <<SQL | duckdb -bail -batch "$DB"
+SELECT format('CREATE TABLE IF NOT EXISTS "{}" ({});', t.key, array_to_string(list_transform(t.value,
+  lambda c: format('"{}" {}', split_part(c, ':', 1), split_part(c, ':', 2))), ', '))
+FROM (SELECT unnest(map_entries(export_tables)) AS t
+      FROM read_json($(lit "$(native "$COLUMNS")"), columns = {export_tables: 'MAP(VARCHAR, VARCHAR[])'}));
+SQL
 
 # New telemetry. A gzip DuckDB can't read (empty, or cut short by a power loss before Scout's
 # rename reached the disk) fails the load: record it as loaded and load again, so one bad file

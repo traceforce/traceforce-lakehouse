@@ -2,8 +2,9 @@
 -- the last 30 days, by the upload time in each file's name: older files aren't read, and rows and
 -- loaded_files entries of files that have turned 30 days old are deleted.
 -- A DuckDB port of terraform/azure/databricks/sql/ingest_agent_events.sql.tftpl: the same rows and
--- values, checked by tests/golden/run_duckdb.py. Run by duckdb_sync.sh, which sets root (Scout's
--- folder, / separators) and empty (an empty file: read_ndjson_objects needs at least one).
+-- values, checked by tests/golden/run_duckdb.py. Run by duckdb_sync.sh, which creates the snapshot
+-- tables first (the view below joins llm_model_prices) and sets root (Scout's folder, / separators)
+-- and empty (an empty file: read_ndjson_objects needs at least one).
 -- Attribute values keep their OTLP encoding for arrays and kvlists; scalars are decoded to text as
 -- AWS does. Attribute maps have sorted keys (first value wins on a duplicate key), so the JSON text
 -- matches AWS's CAST(MAP AS JSON).
@@ -205,8 +206,6 @@ flat AS (
 SELECT * FROM flat;
 
 CREATE TABLE IF NOT EXISTS agent_events_base AS FROM new_rows LIMIT 0;
-CREATE TABLE IF NOT EXISTS llm_model_prices (model_key VARCHAR, input_usd_per_mtok DOUBLE,
-  cache_read_usd_per_mtok DOUBLE, cache_write_usd_per_mtok DOUBLE, output_usd_per_mtok DOUBLE);
 
 -- cost_usd: the agent's own figure, else an estimate at list price (exact model match), as the
 -- cloud ingest computes it. invoke_agent repeats its children's usage, so it is never priced;
