@@ -13,3 +13,15 @@ output "exports_root" {
   value       = local.exports_root
 }
 
+output "logs_bucket" {
+  description = "The logs bucket, for the AI finding reviewer module (terraform/gcp-finding-reviewer)."
+  value       = var.logs_bucket
+}
+
+output "bigquery_connection" {
+  description = "The BigQuery connection agent_events is read through, for the AI finding reviewer module."
+  value = {
+    connection_id = google_bigquery_connection.gcs.connection_id
+    location      = google_bigquery_connection.gcs.location
+  }
+}
