@@ -23,8 +23,8 @@ Consumer: the lakehouse module's daily MERGE/DELETE — the `export_<table>` Glu
   zero-line file, but no engine reads rows from it, so the newest non-empty file stays the
   effective snapshot: a table that genuinely drops to zero rows keeps its stale mirror rows
   until it has a row again (see `terraform/aws/athena/sql/mirror_export_delete.sql.tftpl`; GCP folds the
-  same delete into `terraform/gcp/sql/mirror_export.sql.tftpl`; Azure keeps it separate too, in
-  `terraform/azure/snowflake/sql/mirror_export_delete.sql.tftpl`).
+  same delete into `terraform/gcp/sql/mirror_export.sql.tftpl`; Snowflake keeps it separate too, in
+  `terraform/snowflake/core/sql/mirror_export_delete.sql.tftpl`).
 
 ## Content
 

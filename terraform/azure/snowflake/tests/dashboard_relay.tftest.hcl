@@ -48,12 +48,12 @@ run "dashboard_relay" {
     dashboard_sign_in = { console_origin = "https://app.example.com/", snowflake = {} }
   }
   override_resource {
-    target          = snowflake_execute.dashboards_lookup
+    target          = module.core.snowflake_execute.dashboards_lookup
     override_during = plan
     values          = { query_results = [{ ORG = "ACME", ACCOUNT = "PROD_US", CLIENT_ID = "client+id/1=" }] }
   }
   override_resource {
-    target          = snowflake_account_role.reader
+    target          = module.core.snowflake_account_role.reader
     override_during = plan
     values          = { fully_qualified_name = "\"traceforce_lakehouse_reader\"" }
   }
@@ -89,7 +89,7 @@ run "no_relay_for_an_identity_provider" {
   }
 
   assert {
-    condition     = length(azurerm_function_app_flex_consumption.relay) == 0 && length(azurerm_storage_account.relay) == 0 && length(snowflake_external_oauth_integration.dashboards) == 1
+    condition     = length(azurerm_function_app_flex_consumption.relay) == 0 && length(azurerm_storage_account.relay) == 0 && output.dashboard_settings.snowflake == null && output.dashboard_settings.external.provider == "entra"
     error_message = "Signing in through the company's identity provider needs no relay."
   }
 }
