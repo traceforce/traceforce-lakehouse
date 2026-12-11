@@ -47,7 +47,7 @@ lit() { printf "'%s'" "${1//\'/\'\'}"; } # SQL string literal
 # The folder first: without one, this device has no local lakehouse, so the agent should ask which
 # engine to use, not have the user install duckdb.
 if [[ ! -d "$ROOT" ]]; then
-  # Scout deletes its folder once local storage has been off for 30 days: the copy goes too.
+  # Scout deleted its folder, so this copy of it goes too.
   rm -f "$CACHE"/lakehouse-*.duckdb*
   echo "no local lakehouse folder at $ROOT (Scout creates it on a trial device)" >&2
   exit 3
