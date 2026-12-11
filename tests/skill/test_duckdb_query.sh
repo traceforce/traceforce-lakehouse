@@ -73,7 +73,7 @@ check "the next query loads what was skipped" 0 $'n\n3' "loaded 1 new telemetry 
 telemetry 4
 "$SCRIPT" "$COUNT" >"$W/p1" 2>/dev/null & P1=$!
 "$SCRIPT" "$COUNT" >"$W/p2" 2>/dev/null & P2=$!
-if wait $P1 && wait $P2 && [[ "$(cat "$W/p1" "$W/p2")" == *$'n\n'* ]]; then echo "ok    two queries at once"
+if wait "$P1" && wait "$P2" && [[ "$(cat "$W/p1" "$W/p2")" == *$'n\n'* ]]; then echo "ok    two queries at once"
 else echo "FAIL  two queries at once: $(cat "$W/p1" "$W/p2")"; fails=$((fails + 1)); fi
 
 echo
