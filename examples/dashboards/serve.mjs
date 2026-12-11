@@ -367,7 +367,7 @@ async function checkDuckdb() {
   if (Number(process.versions.node.split(".")[0]) < 18) fail(`Node ${process.versions.node} is too old`, "Install Node 18 or later.");
 
   const probe = await new Promise(resolve => execFile(join(SCRIPTS, "duckdb_query.sh"), ["SELECT count(*) AS n FROM agent_events"],
-    { timeout: 300_000 }, (err, stdout, stderr) => resolve({ code: err ? err.code : 0, stdout, stderr: (stderr || (err && err.message) || "").trim() })));
+    { timeout: 300_000 }, (err, stdout, stderr) => resolve({ code: err ? err.code : 0, stdout, stderr: (stderr || err?.message || "").trim() })));
   if (probe.code === 3)
     fail("This device has no local lakehouse", "Scout keeps one on a trial device. For a cloud lakehouse, use --cloud aws, gcp, databricks or snowflake.");
   if (probe.code === 4)
