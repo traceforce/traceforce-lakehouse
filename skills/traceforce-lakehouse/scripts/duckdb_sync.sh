@@ -17,7 +17,7 @@
 # It keeps the last 30 days of telemetry, by the upload time in each file's name.
 #
 # Exit codes: 0 synced; 1 the telemetry load failed (the database is unchanged by it); 3 no Scout
-# folder; 4 no duckdb 1.3 or newer.
+# folder (the database is deleted); 4 no duckdb 1.3 or newer.
 set -euo pipefail
 
 SQL="$(cd "$(dirname "${BASH_SOURCE[0]}")/../duckdb" && pwd)/telemetry.sql"
@@ -49,6 +49,8 @@ if ! duckdb -c "SELECT list_transform([1], lambda x: x)" >/dev/null 2>&1; then
   exit 4
 fi
 if [[ ! -d "$ROOT" ]]; then
+  # Scout deletes its folder once local storage has been off for 30 days: the copy goes too.
+  rm -f "$CACHE"/lakehouse-*.duckdb*
   echo "no local lakehouse folder at $ROOT (Scout creates it on a trial device)" >&2
   exit 3
 fi
@@ -69,17 +71,23 @@ FROM (SELECT unnest(map_entries(export_tables)) AS t
       FROM read_json($(lit "$(native "$COLUMNS")"), columns = {export_tables: 'MAP(VARCHAR, VARCHAR[])'}));
 SQL
 
-# New telemetry. A gzip DuckDB can't read (empty, or cut short by a power loss before Scout's
-# rename reached the disk) fails the load: record it as loaded and load again, so one bad file
-# can't block the rest.
+# New telemetry. A file DuckDB can't read (empty or cut short by a power loss before Scout's
+# rename reached the disk, unreadable, or deleted by Scout meanwhile) fails the whole load: load
+# the rest again without it. It isn't recorded, so the next sync tries it again.
+SKIP=""
 while ! NEW="$(duckdb -bail -batch -noheader -list "$DB" \
-    -cmd "SET VARIABLE root = $(lit "$ROOT"); SET VARIABLE empty = $(lit "$(native "$EMPTY")");" \
+    -cmd "SET VARIABLE root = $(lit "$ROOT"); SET VARIABLE empty = $(lit "$(native "$EMPTY")");
+          SET VARIABLE skip = [$SKIP]::VARCHAR[];" \
     -f "$SQL" 2>"$ERR" | tail -n 1)"; do
-  BAD="$(sed -nE 's/^IO Error: .*GZIP stream: (.*)$/\1/p' "$ERR" | head -n 1)"
-  BAD="${BAD//\\//}"
-  if [[ "$BAD" != "$ROOT/telemetry/"* ]]; then cat "$ERR" >&2; exit 1; fi
-  duckdb -bail "$DB" -c "INSERT INTO loaded_files VALUES ($(lit "$BAD"))" # fails if already there
-  echo "-- local lakehouse: skipped $BAD (not a readable gzip file)" >&2
+  E="$(<"$ERR")"
+  E="${E//\\//}"
+  BAD="${E#*"$ROOT/telemetry/"}"
+  BAD="$ROOT/telemetry/${BAD%%.json.gz*}.json.gz"
+  if [[ "$E" != "IO Error: "*"$ROOT/telemetry/"*.json.gz* || "$SKIP" == *"$(lit "$BAD")"* ]]; then
+    cat "$ERR" >&2; exit 1
+  fi
+  SKIP+="${SKIP:+, }$(lit "$BAD")"
+  echo "-- local lakehouse: skipped $BAD (DuckDB can't read it; the next sync tries it again)" >&2
 done
 if [[ "$NEW" != "0" ]]; then echo "-- local lakehouse: loaded $NEW new telemetry files" >&2; fi
 
