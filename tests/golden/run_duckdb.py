@@ -13,11 +13,12 @@ within the cloud mirrors' 8-day window. agent_events must match expected/ value 
 mirror table must hold expected/'s ids (DuckDB infers its column types, so values aren't compared).
 
 Also checks: Scout's *.tmp files are never read; an empty or cut-short gzip is skipped without
-blocking the rest; a re-run loads nothing; a generation already loaded isn't read again; a table
-whose snapshot file is empty or missing is there, empty, with columns.json's columns and types; a
-broken (no ids), malformed or cut-short snapshot file keeps its table; only the last 30 days are
-kept, by the upload time in each file's name; a database built by other load code is deleted; a
-price file without the price columns doesn't break the next sync.
+blocking the rest and isn't recorded, so each sync tries it again and loads it once it is readable;
+a re-run loads nothing; a generation already loaded isn't read again; a table whose snapshot file
+is empty or missing is there, empty, with columns.json's columns and types; a broken (no ids),
+malformed or cut-short snapshot file keeps its table; only the last 30 days are kept, by the upload
+time in each file's name; a database built by other load code is deleted, and so is the database
+once Scout's folder is gone; a price file without the price columns doesn't break the next sync.
 """
 import datetime as dt
 import glob
@@ -90,10 +91,14 @@ def main():
         env = {**ENV, "TRACEFORCE_LAKEHOUSE_DIR": root, "TRACEFORCE_LAKEHOUSE_CACHE": cache}
         telemetry_root = os.path.join(root, "telemetry") + "/"
 
+        err = ""
+
         def sync():
+            nonlocal err
             r = subprocess.run(["bash", SYNC], env=env, capture_output=True, text=True)
             if r.returncode != 0:
                 raise SystemExit(f"duckdb_sync.sh exited {r.returncode}: {r.stderr}")
+            err = r.stderr
             return r.stdout.strip()
 
         def events():
@@ -106,6 +111,11 @@ def main():
 
         def loaded():
             return query(db, "SELECT count(*) AS n FROM loaded_files")[0]["n"]
+
+        def skipped():
+            """The last sync skipped both unreadable files, and neither is recorded as loaded."""
+            recorded = {r["path"] for r in query(db, "SELECT path FROM loaded_files")}
+            return all(f"skipped {p}" in err and p not in recorded for p in (empty, cut))
 
         def check(ok, what):
             if not ok:
@@ -126,13 +136,15 @@ def main():
         data = open(real, "rb").read()
         open(real + ".tmp", "wb").write(data)
         name = f"{tokens['@D0@']}_120000.500_{{}}-0000-4000-8000-000000000000_logs.json.gz"
-        open(os.path.join(os.path.dirname(real), name.format("e" * 8)), "wb").close()
-        open(os.path.join(os.path.dirname(real), name.format("c" * 8)), "wb").write(data[:len(data) // 2])
+        empty, cut = (os.path.join(os.path.dirname(real), name.format(c * 8)) for c in "ec")
+        open(empty, "wb").close()
+        open(cut, "wb").write(data[:len(data) // 2])
         generation(root, exports, "gen-1", tokens)
         gzip.open(os.path.join(root, "snapshot", "gen-1", "user_groups.jsonl.gz"), "wt").close()
         db = sync()
         ev = events()
         files = loaded()
+        check(skipped(), f"an unreadable file was recorded or not skipped; sync said: {err.strip()}")
         day1 = ids(g.MIRROR_TABLE)
         # Tables gen-1 has no rows for (user_groups' file is empty; issue_type_controls and most
         # others have no file) are there anyway, empty, with columns.json's columns and types.
@@ -146,6 +158,7 @@ def main():
                 check(cols.get(t) == want and ids(t) == [],
                       f"{t} is not an empty table with columns.json's columns: {cols.get(t)}")
         check(sync() == db and events() == ev and loaded() == files, "a re-run changed agent_events")
+        check(skipped(), f"a re-run didn't try the unreadable files again; sync said: {err.strip()}")
         # gen-1 again with different content: a generation already loaded is not read again
         with gzip.open(os.path.join(root, "snapshot", "gen-1", f"{g.MIRROR_TABLE}.jsonl.gz"), "wt") as f:
             f.write('{"id": "not-reloaded"}\n')
@@ -193,7 +206,7 @@ def main():
             return query(db, "SELECT count(*) AS n FROM agent_events "
                              f"WHERE source_object LIKE '%/sess-{n}d/%'")[0]["n"]
 
-        err = subprocess.run(["bash", SYNC], env=env, capture_output=True, text=True, check=True).stderr
+        sync()
         check("loaded 1 new telemetry files" in err and rows(31) == 0 and rows(29) > 0 and loaded() == files + 1,
               f"30-day window: {rows(31)} rows of the 31-day file, {rows(29)} of the 29-day one, "
               f"{loaded()} files loaded, expected {files + 1}; sync said: {err.strip()}")
@@ -216,6 +229,16 @@ def main():
         point_current(root, "gen-6")
         sync()
         check(sync() == db, "a price file without the price columns broke the next sync")
+        # A skipped file that has become readable loads on the next sync.
+        open(empty, "wb").write(data)
+        sync()
+        check("loaded 1 new telemetry files" in err and loaded() == files + 2,
+              f"a skipped file now readable wasn't loaded; sync said: {err.strip()}")
+        # Without Scout's folder, the database is deleted.
+        shutil.rmtree(root)
+        r = subprocess.run(["bash", SYNC], env=env, capture_output=True, text=True)
+        check(r.returncode == 3 and not glob.glob(os.path.join(cache, "lakehouse-*.duckdb*")),
+              f"the database outlived Scout's folder: exit {r.returncode}, {os.listdir(cache)}")
         print(f"agent_events {len(ev)} rows from {files} files; {g.MIRROR_TABLE} {len(mirrored)} rows; "
               + ", ".join(f"{t} {len(r)} rows" for t, r in others.items()))
     g.check_same_day(today)

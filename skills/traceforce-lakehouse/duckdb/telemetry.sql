@@ -3,8 +3,9 @@
 -- loaded_files entries of files that have turned 30 days old are deleted.
 -- A DuckDB port of terraform/azure/databricks/sql/ingest_agent_events.sql.tftpl: the same rows and
 -- values, checked by tests/golden/run_duckdb.py. Run by duckdb_sync.sh, which creates the snapshot
--- tables first (the view below joins llm_model_prices) and sets root (Scout's folder, / separators)
--- and empty (an empty file: read_ndjson_objects needs at least one).
+-- tables first (the view below joins llm_model_prices) and sets root (Scout's folder, / separators),
+-- empty (an empty file: read_ndjson_objects needs at least one) and skip (files DuckDB couldn't
+-- read this sync: neither loaded nor recorded, so the next sync tries them again).
 -- Attribute values keep their OTLP encoding for arrays and kvlists; scalars are decoded to text as
 -- AWS does. Attribute maps have sorted keys (first value wins on a duplicate key), so the JSON text
 -- matches AWS's CAST(MAP AS JSON).
@@ -20,10 +21,11 @@ CREATE OR REPLACE TEMP MACRO tf_upload_ts(name) AS TRY_CAST(regexp_replace(
 
 -- Scout writes <name>.tmp and then renames it, so the glob only sees complete files.
 CREATE OR REPLACE TEMP TABLE files AS
-SELECT file, replace(file, '\', '/') AS path
-FROM glob(getvariable('troot') || 'agent=*/dt=*/**/*.json.gz')
-WHERE tf_upload_ts(parse_filename(file)) >= getvariable('cutoff');
-SET VARIABLE new_files = (SELECT list(file) FROM files WHERE path NOT IN (SELECT path FROM loaded_files));
+FROM (SELECT file, replace(file, '\', '/') AS path
+      FROM glob(getvariable('troot') || 'agent=*/dt=*/**/*.json.gz'))
+WHERE tf_upload_ts(parse_filename(file)) >= getvariable('cutoff')
+  AND path NOT IN (SELECT path FROM loaded_files) AND path NOT IN (SELECT unnest(getvariable('skip')));
+SET VARIABLE new_files = (SELECT list(file) FROM files);
 
 -- OTLP nanoseconds (JSON text) to UTC TIMESTAMP: 0 (OTLP's "unknown") and non-integers become
 -- NULL; rounds to the nearest microsecond, as AWS's timestamp(6) cast does.
@@ -224,7 +226,7 @@ FROM agent_events_base e LEFT JOIN llm_model_prices p ON p.model_key = e.model;
 -- One transaction: rows and their files are recorded together, so no file loads twice.
 BEGIN TRANSACTION;
 INSERT INTO agent_events_base FROM new_rows;
-INSERT INTO loaded_files SELECT path FROM files WHERE path NOT IN (SELECT path FROM loaded_files);
+INSERT INTO loaded_files SELECT path FROM files;
 DELETE FROM agent_events_base WHERE upload_ts < getvariable('cutoff');
 DELETE FROM loaded_files WHERE tf_upload_ts(parse_filename(path)) < getvariable('cutoff');
 COMMIT;
