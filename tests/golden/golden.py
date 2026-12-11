@@ -199,11 +199,23 @@ def _escape_non_bmp(text):
     return re.sub("[\U00010000-\U0010FFFF]", esc, text)
 
 
+def _values(text):
+    """A JSON object's values, with numbers read as numbers ("1.0E-4" and "0.0001" alike)."""
+    def num(v):
+        try:
+            return repr(float(v))
+        except (TypeError, ValueError):
+            return v
+    return {k: num(v) for k, v in json.loads(text).items()}
+
+
 # Accepted differences from expected/: each rule says exactly how a cell may differ, so anything
 # else in that cell still fails.
 RULES = {
     # the same JSON text once non-BMP characters are escaped the AWS way
     "non_bmp_escape": lambda e, a: a is not None and _escape_non_bmp(a) == e,
+    # the same JSON object, numbers in its values written differently (as well as non-BMP escapes)
+    "same_values": lambda e, a: a is not None and _values(e) == _values(a),
 }
 
 

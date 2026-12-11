@@ -13,3 +13,6 @@ __pycache__/
 terraform/**/.terraform/
 terraform/**/.terraform.lock.hcl
 *.tfplan
+
+# scratch folders of tests/golden/run_duckdb.py (removed when a run ends)
+tests/golden/.run-duckdb-*/
