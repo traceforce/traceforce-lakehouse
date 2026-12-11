@@ -92,29 +92,38 @@ done
 if [[ "$NEW" != "0" ]]; then echo "-- local lakehouse: loaded $NEW new telemetry files" >&2; fi
 
 # The snapshot generation named by snapshot/current, once. Each <table>.jsonl.gz replaces its
-# table in one statement; a file that is unreadable, not JSON lines, or without a row with an id
-# fails that statement, which keeps the table as it was (duckdb goes on to the next one).
+# table in one statement, with the cloud's columns and types as above: a column the file lacks is
+# NULL, and a key or table that columns.json lacks is left out, as in the cloud. A file that is
+# unreadable, not JSON lines, or without a row with an id fails that statement, which keeps the
+# table as it was (duckdb goes on to the next one).
 GEN=""
 if [[ -f "$ROOT/snapshot/current" ]]; then GEN="$(tr -d '[:space:]' < "$ROOT/snapshot/current")"; fi
 if [[ -n "$GEN" && "$GEN" != *[/\\]* && "$GEN" != .* && -d "$ROOT/snapshot/$GEN" && "$GEN" != \
     "$(duckdb -batch -noheader -list "$DB" -c "CREATE TABLE IF NOT EXISTS snapshot_generation (gen VARCHAR);
                                                SELECT gen FROM snapshot_generation")" ]]; then
-  LOAD="" N=0
-  for f in "$ROOT/snapshot/$GEN"/*.jsonl.gz; do
-    t="$(basename "$f" .jsonl.gz)"
-    [[ -f "$f" && "$t" =~ ^[a-z0-9_]+$ ]] || continue
-    r="read_json_auto($(lit "$(native "$f")"), sample_size = -1)"
-    # agent_events prices usage from this table, so its columns are fixed: a missing one is NULL.
-    if [[ "$t" == llm_model_prices ]]; then r="read_json($(lit "$(native "$f")"), columns = {id: 'VARCHAR',
-      model_key: 'VARCHAR', input_usd_per_mtok: 'DOUBLE', cache_read_usd_per_mtok: 'DOUBLE',
-      cache_write_usd_per_mtok: 'DOUBLE', output_usd_per_mtok: 'DOUBLE'})"; fi
-    LOAD+="CREATE OR REPLACE TABLE \"$t\" AS FROM $r WHERE id IS NOT NULL AND (SELECT CASE WHEN
-      count(id) > 0 THEN true ELSE error('no row with an id') END FROM $r);"
-    LOAD+=$'\n'
-    N=$((N + 1))
-  done
-  LOAD+="CREATE OR REPLACE TABLE snapshot_generation AS SELECT $(lit "$GEN") AS gen;"
-  KEPT="$(duckdb -batch "$DB" <<<"$LOAD" 2>&1 >/dev/null | grep -c ' Error: ' || true)"
+  # One statement per file of a table in columns.json. Each value is read as text and converted as the
+  # cloud's mirror does, NULL when it doesn't convert: a timestamp from an ISO 8601 date or date-time
+  # (its offset applied, to UTC), a long or int from whole-number text, a double or boolean by TRY_CAST.
+  LOAD="$(duckdb -batch -noheader -list <<SQL
+SELECT format('CREATE OR REPLACE TABLE "{0}" AS SELECT {1} FROM {2} WHERE id IS NOT NULL AND (SELECT CASE WHEN count(id) > 0 THEN true ELSE error(''no row with an id'') END FROM {2});',
+  t.key, array_to_string(list_transform(t.value, lambda c: format(CASE split_part(c, ':', 2)
+    WHEN 'string' THEN '"{0}"'
+    WHEN 'timestamp' THEN 'CAST(TRY_CAST(CASE WHEN regexp_matches("{0}", ''^[0-9-]+(T|$)'') THEN "{0}" END AS TIMESTAMPTZ) AS TIMESTAMP)'
+    WHEN 'long' THEN 'TRY_CAST(CASE WHEN regexp_matches("{0}", ''^[+-]?[0-9]+$'') THEN "{0}" END AS {1})'
+    WHEN 'int' THEN 'TRY_CAST(CASE WHEN regexp_matches("{0}", ''^[+-]?[0-9]+$'') THEN "{0}" END AS {1})'
+    ELSE 'TRY_CAST("{0}" AS {1})' END || ' AS "{0}"', split_part(c, ':', 1), split_part(c, ':', 2))), ', '),
+  format('read_json(''{}'', columns = {{{}}})', replace(replace(file, '\', '/'), '''', ''''''),
+    array_to_string(list_transform(t.value, lambda c: format('''{}'': ''VARCHAR''', split_part(c, ':', 1))), ', ')))
+FROM (SELECT unnest(map_entries(export_tables)) AS t
+      FROM read_json($(lit "$(native "$COLUMNS")"), columns = {export_tables: 'MAP(VARCHAR, VARCHAR[])'})),
+     glob($(lit "$ROOT/snapshot/$GEN/*.jsonl.gz"))
+WHERE ends_with(replace(file, '\', '/'), '/' || t.key || '.jsonl.gz');
+SQL
+)"
+  N="$(grep -c '^CREATE' <<<"$LOAD" || true)"
+  KEPT="$(duckdb -batch "$DB" <<<"SET TimeZone = 'UTC';
+$LOAD
+CREATE OR REPLACE TABLE snapshot_generation AS SELECT $(lit "$GEN") AS gen;" 2>&1 >/dev/null | grep -c ' Error: ' || true)"
   echo "-- local lakehouse: snapshot $GEN: $((N - KEPT)) tables replaced, $KEPT kept (unreadable or invalid file)" >&2
 fi
 echo "$DB"

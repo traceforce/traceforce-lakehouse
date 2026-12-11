@@ -9,16 +9,17 @@ Builds a Scout lakehouse folder from the fixture in a scratch folder under tests
 at the end). telemetry/ holds the fixture's raw telemetry for the upload days AWS's 3-day lookback
 reads (the local load reads whatever Scout keeps). Each mirror step becomes a snapshot generation
 (snapshot/<gen>/<table>.jsonl.gz, named by snapshot/current) holding each table's newest export
-within the cloud mirrors' 8-day window. agent_events must match expected/ value for value; each
-mirror table must hold expected/'s ids (DuckDB infers its column types, so values aren't compared).
+within the cloud mirrors' 8-day window. agent_events and each mirror table must match expected/
+value for value.
 
 Also checks: Scout's *.tmp files are never read; an empty or cut-short gzip is skipped without
 blocking the rest and isn't recorded, so each sync tries it again and loads it once it is readable;
-a re-run loads nothing; a generation already loaded isn't read again; a table whose snapshot file
-is empty or missing is there, empty, with columns.json's columns and types; a broken (no ids),
-malformed or cut-short snapshot file keeps its table; whole UTC upload days are kept until they
-ended more than 30 days ago; a database built by other load code is deleted, and so is the database
-once Scout's folder is gone; a price file without the price columns doesn't break the next sync.
+a re-run loads nothing; a generation already loaded isn't read again; every table has
+columns.json's columns and types, and one whose snapshot file is empty or missing is empty; a
+broken (no ids), malformed or cut-short snapshot file keeps its table; whole UTC upload days are
+kept until they ended more than 30 days ago; a database built by other load code is deleted, and so
+is the database once Scout's folder is gone; a price file without the price columns doesn't break
+the next sync.
 """
 import datetime as dt
 import glob
@@ -109,6 +110,10 @@ def main():
         def ids(t):
             return [r["id"] for r in query(db, f'SELECT id FROM "{t}" ORDER BY id')]
 
+        def mirror(t):
+            cols = ", ".join(f'CAST("{n}" AS VARCHAR) AS "{n}"' for n, _, _ in g.MIRRORS[t])
+            return g.normalise(query(db, f'SELECT {cols} FROM "{t}"'), g.MIRRORS[t], tokens)
+
         def loaded():
             return query(db, "SELECT count(*) AS n FROM loaded_files")[0]["n"]
 
@@ -145,35 +150,35 @@ def main():
         ev = events()
         files = loaded()
         check(skipped(), f"an unreadable file was recorded or not skipped; sync said: {err.strip()}")
-        day1 = ids(g.MIRROR_TABLE)
-        # Tables gen-1 has no rows for (user_groups' file is empty; issue_type_controls and most
-        # others have no file) are there anyway, empty, with columns.json's columns and types.
+        day1 = mirror(g.MIRROR_TABLE)
+        # Every table has columns.json's columns and types; those gen-1 has no rows for (user_groups'
+        # file is empty; issue_type_controls and most others have no file) are there anyway, empty.
         cols = {}
         for r in query(db, "SELECT table_name, column_name, data_type FROM duckdb_columns() "
                            "ORDER BY column_index"):
             cols.setdefault(r["table_name"], []).append(f"{r['column_name']}:{r['data_type']}")
         for t, want in g.SCHEMA["export_tables"].items():
-            if t not in (g.MIRROR_TABLE, g.LONG_TABLE, g.PRICES_TABLE):  # rows loaded, types inferred
-                want = [f"{n}:{TYPES[ty]}" for n, ty in (c.split(":") for c in want)]
-                check(cols.get(t) == want and ids(t) == [],
-                      f"{t} is not an empty table with columns.json's columns: {cols.get(t)}")
+            want = [f"{n}:{TYPES[ty]}" for n, ty in (c.split(":") for c in want)]
+            loaded_rows = t in (g.MIRROR_TABLE, g.LONG_TABLE, g.PRICES_TABLE)
+            check(cols.get(t) == want and (ids(t) != []) == loaded_rows,
+                  f"{t} hasn't columns.json's columns, or {'no' if loaded_rows else ''} rows: {cols.get(t)}")
         check(sync() == db and events() == ev and loaded() == files, "a re-run changed agent_events")
         check(skipped(), f"a re-run didn't try the unreadable files again; sync said: {err.strip()}")
         # gen-1 again with different content: a generation already loaded is not read again
         with gzip.open(os.path.join(root, "snapshot", "gen-1", f"{g.MIRROR_TABLE}.jsonl.gz"), "wt") as f:
             f.write('{"id": "not-reloaded"}\n')
         sync()
-        check(ids(g.MIRROR_TABLE) == day1, "a generation already loaded was read again")
+        check(mirror(g.MIRROR_TABLE) == day1, "a generation already loaded was read again")
 
         g.lay_out(staging, tokens, phase=2)  # day 2, now the newest
         generation(root, exports, "gen-2", tokens)
         sync()  # a1 updated, a2 kept, a3 deleted, a4 inserted
-        mirrored = ids(g.MIRROR_TABLE)
+        mirrored = mirror(g.MIRROR_TABLE)
         for phase, gen, what in ((3, "gen-3", "the broken (no ids)"), (4, "gen-4", "the malformed")):
             g.lay_out(staging, tokens, phase=phase)
             generation(root, exports, gen, tokens)
             sync()
-            check(ids(g.MIRROR_TABLE) == mirrored, f"{what} newest snapshot changed the mirror")
+            check(mirror(g.MIRROR_TABLE) == mirrored, f"{what} newest snapshot changed the mirror")
         # gen-5: agents has a valid row and a malformed line; agent_conversation_files is cut short
         gen5 = os.path.join(root, "snapshot", "gen-5")
         shutil.copytree(os.path.join(root, "snapshot", "gen-4"), gen5)
@@ -185,11 +190,11 @@ def main():
         open(acf, "wb").write(acf_data[:len(acf_data) // 2])
         point_current(root, "gen-5")
         sync()
-        check(ids(g.MIRROR_TABLE) == mirrored, "a malformed line among valid rows changed the mirror")
+        check(mirror(g.MIRROR_TABLE) == mirrored, "a malformed line among valid rows changed the mirror")
         check(ids(g.LONG_TABLE) == acf_before, "a cut-short snapshot file changed its table")
         gen = query(db, "SELECT gen FROM snapshot_generation")
         check(gen == [{"gen": "gen-5"}], f"snapshot_generation is {gen}, expected gen-5")
-        others = {t: ids(t) for t in g.OTHER_MIRRORS}
+        others = {t: mirror(t) for t in g.OTHER_MIRRORS}
 
         # Whole UTC days are kept until they ended more than 30 days ago: a copy of today's file named
         # at the start of the day 30 days ago is read (an exact 30-day cutoff would drop it), one 31 days
@@ -247,10 +252,7 @@ def main():
     n = len(bad) + g.diff("agent_events", g.read_rows(os.path.join(g.EXPECTED, "agent_events.jsonl")),
                           ev, KNOWN)
     for name, got in ((f"{g.MIRROR_TABLE}_day1", day1), (g.MIRROR_TABLE, mirrored), *others.items()):
-        want = sorted(r["id"] for r in g.read_rows(os.path.join(g.EXPECTED, f"{name}.jsonl")))
-        if got != want:
-            print(f"  {name}: ids {got}, expected {want}")
-            n += 1
+        n += g.diff(name, g.read_rows(os.path.join(g.EXPECTED, f"{name}.jsonl")), got)
     print("PASS" if not n else f"FAIL ({n})")
     sys.exit(1 if n else 0)
 
