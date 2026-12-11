@@ -54,6 +54,7 @@ check "the network can't be reached" 1 "" "disabled by configuration" -- "SELECT
 check "file access can't be turned back on" 1 "" "Cannot enable external access" -- "SELECT 1; SET enable_external_access = true"
 check "the session is UTC" 0 "UTC" "" -- "SELECT current_setting('TimeZone') AS tz"
 check "-f reads the SQL from a file" 0 $'n\n2' "" -- -f <(echo "$COUNT")
+check "a NULL is an empty cell" 0 $'a,b\n,x' "" -- "SELECT NULL AS a, 'x' AS b"
 check "an empty result says so" 0 "n" "-- 0 rows" -- "SELECT 1 AS n WHERE false"
 TRACEFORCE_LAKEHOUSE_MAX_ROWS=2 check "the row cap" 0 $'i\n0\n1' "showing 2 of 5" -- "SELECT range AS i FROM range(5)"
 [[ "$(cat "$W/out")" == $'i\n0\n1' ]] || { echo "FAIL  the row cap printed: $(cat "$W/out")"; fails=$((fails + 1)); }

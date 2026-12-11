@@ -7,7 +7,8 @@
 #   duckdb_query.sh -f query.sql
 #
 # Optional: TRACEFORCE_LAKEHOUSE_MAX_ROWS rows to print (default 200; 0 = all).
-# Output: CSV on stdout; what the update loaded, "-- 0 rows" and any truncation note on stderr.
+# Output: CSV on stdout, a NULL as an empty cell as the other scripts print it; what the update
+# loaded, "-- 0 rows" and any truncation note on stderr.
 # Exit 1 with DuckDB's error when the query fails; 2 refused; 3 no Scout folder on this device;
 # 4 no duckdb 1.3 or newer.
 #
@@ -43,7 +44,7 @@ else echo "-- local lakehouse not updated, querying what is loaded: $(head -n 1 
 
 # While another session loads, the database is locked: wait for it, up to a minute.
 for i in $(seq 60); do
-  if duckdb -readonly -csv "$DB" -cmd "SET TimeZone = 'UTC'; SET enable_external_access = false" \
+  if duckdb -readonly -csv -nullvalue '' "$DB" -cmd "SET TimeZone = 'UTC'; SET enable_external_access = false" \
       -c "$SQL" >"$TMP/out" 2>"$TMP/err"; then
     break
   fi
