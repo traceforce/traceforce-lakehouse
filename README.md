@@ -402,7 +402,8 @@ APIs — in practice **project Owner**.
 TraceForce findings with Gemini on Vertex AI every hour, using the lakehouse session data. The model is called
 in the lakehouse's multi-region, so the lakehouse must be in the US or the EU. The job may use only the objects
 under `logs_prefix`. With a prefix, the logs bucket needs uniform bucket-level access, since that limit is an IAM
-condition. The TraceForce console renders the inputs. Add the module next to the lakehouse module and apply:
+condition. Apply waits 3 minutes at the end, so the new permissions reach all Google services before the first
+run. The TraceForce console renders the inputs. Add the module next to the lakehouse module and apply:
 
 ```hcl
 module "traceforce_finding_reviewer" {
