@@ -18,6 +18,11 @@ output "logs_bucket" {
   value       = var.logs_bucket
 }
 
+output "logs_prefix" {
+  description = "TraceForce's key prefix in the logs bucket, for the AI finding reviewer module: its access stops there."
+  value       = var.logs_prefix
+}
+
 output "bigquery_connection" {
   description = "The BigQuery connection agent_events is read through, for the AI finding reviewer module."
   value = {
