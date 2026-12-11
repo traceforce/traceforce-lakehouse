@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Bring the local (trial) lakehouse up to date from Scout's on-device lakehouse folder, then print
-# the database's path (stdout). Needs the duckdb CLI, 1.3 or newer. What it loaded goes to stderr.
+# Print the local (trial) lakehouse's database path (stdout), then bring it up to date from Scout's
+# on-device lakehouse folder. Needs the duckdb CLI, 1.3 or newer. What it loaded goes to stderr.
 #
 #   DB="$(duckdb_sync.sh)" && duckdb -readonly "$DB" -c "SELECT count(*) FROM agent_events"
 #
@@ -44,20 +44,23 @@ native() {
 }
 lit() { printf "'%s'" "${1//\'/\'\'}"; } # SQL string literal
 
-if ! duckdb -c "SELECT list_transform([1], lambda x: x)" >/dev/null 2>&1; then
-  echo "the local lakehouse needs the duckdb CLI, 1.3 or newer" >&2
-  exit 4
-fi
+# The folder first: without one, this device has no local lakehouse, so the agent should ask which
+# engine to use, not have the user install duckdb.
 if [[ ! -d "$ROOT" ]]; then
   # Scout deleted its folder, so this copy of it goes too.
   rm -f "$CACHE"/lakehouse-*.duckdb*
   echo "no local lakehouse folder at $ROOT (Scout creates it on a trial device)" >&2
   exit 3
 fi
+if ! duckdb -c "SELECT list_transform([1], lambda x: x)" >/dev/null 2>&1; then
+  echo "the local lakehouse needs the duckdb CLI, 1.3 or newer" >&2
+  exit 4
+fi
 ROOT="$(native "$ROOT")"
 mkdir -p "$CACHE"
 DB="$CACHE/lakehouse-$(cat "$SQL" "$COLUMNS" "${BASH_SOURCE[0]}" <(duckdb -version) | cksum | cut -d' ' -f1).duckdb"
 for f in "$CACHE"/lakehouse-*.duckdb*; do [[ "$f" == "$DB"* ]] || rm -f "$f"; done
+echo "$DB" # first, so a failed update still leaves what is loaded queryable
 EMPTY="$CACHE/empty.json"
 ERR="$CACHE/sync.err"
 : > "$EMPTY"
@@ -126,4 +129,3 @@ $LOAD
 CREATE OR REPLACE TABLE snapshot_generation AS SELECT $(lit "$GEN") AS gen;" 2>&1 >/dev/null | grep -c ' Error: ' || true)"
   echo "-- local lakehouse: snapshot $GEN: $((N - KEPT)) tables replaced, $KEPT kept (unreadable or invalid file)" >&2
 fi
-echo "$DB"
