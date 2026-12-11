@@ -16,8 +16,8 @@ Also checks: Scout's *.tmp files are never read; an empty or cut-short gzip is s
 blocking the rest and isn't recorded, so each sync tries it again and loads it once it is readable;
 a re-run loads nothing; a generation already loaded isn't read again; a table whose snapshot file
 is empty or missing is there, empty, with columns.json's columns and types; a broken (no ids),
-malformed or cut-short snapshot file keeps its table; only the last 30 days are kept, by the upload
-time in each file's name; a database built by other load code is deleted, and so is the database
+malformed or cut-short snapshot file keeps its table; whole UTC upload days are kept until they
+ended more than 30 days ago; a database built by other load code is deleted, and so is the database
 once Scout's folder is gone; a price file without the price columns doesn't break the next sync.
 """
 import datetime as dt
@@ -191,15 +191,16 @@ def main():
         check(gen == [{"gen": "gen-5"}], f"snapshot_generation is {gen}, expected gen-5")
         others = {t: ids(t) for t in g.OTHER_MIRRORS}
 
-        # The last 30 days are kept, by the upload time in each file's name: a copy of today's file
-        # named 31 days ago isn't read, one named 29 days ago is.
+        # Whole UTC days are kept until they ended more than 30 days ago: a copy of today's file named
+        # at the start of the day 30 days ago is read (an exact 30-day cutoff would drop it), one 31 days
+        # ago isn't.
         old = {}
-        for n in (31, 29):
+        for n in (31, 30):
             day = (today - dt.timedelta(days=n)).strftime("%Y%m%d")
             d = os.path.join(root, "telemetry", "agent=AGENT_IDENTITY_CLAUDE_CODE", f"dt={day}",
                              "SERIAL-1", "dev@example.com", f"sess-{n}d")
             os.makedirs(d)
-            old[n] = os.path.join(d, f"{day}_120000.000_{n:08d}-0000-4000-8000-000000000000_logs.json.gz")
+            old[n] = os.path.join(d, f"{day}_000000.000_{n:08d}-0000-4000-8000-000000000000_logs.json.gz")
             open(old[n], "wb").write(data)
 
         def rows(n):
@@ -207,17 +208,17 @@ def main():
                              f"WHERE source_object LIKE '%/sess-{n}d/%'")[0]["n"]
 
         sync()
-        check("loaded 1 new telemetry files" in err and rows(31) == 0 and rows(29) > 0 and loaded() == files + 1,
-              f"30-day window: {rows(31)} rows of the 31-day file, {rows(29)} of the 29-day one, "
+        check("loaded 1 new telemetry files" in err and rows(31) == 0 and rows(30) > 0 and loaded() == files + 1,
+              f"30-day window: {rows(31)} rows of the 31-day file, {rows(30)} of the 30-day one, "
               f"{loaded()} files loaded, expected {files + 1}; sync said: {err.strip()}")
-        # Two days on, rows and loaded_files entries that turned 30 days old are deleted: the 29-day
-        # file's rows are moved back 2 days, and the 31-day file recorded as if loaded back then.
-        subprocess.run(["duckdb", db, "-c", "UPDATE agent_events_base SET upload_ts = upload_ts - INTERVAL 2 DAY "
-                        f"WHERE source_object LIKE '%/sess-29d/%'; INSERT INTO loaded_files VALUES ('{old[31]}')"],
+        # A day on, rows and loaded_files entries of a day that ended over 30 days ago are deleted: the
+        # 30-day file's rows are moved back a day, and the 31-day file recorded as if loaded back then.
+        subprocess.run(["duckdb", db, "-c", "UPDATE agent_events_base SET upload_ts = upload_ts - INTERVAL 1 DAY "
+                        f"WHERE source_object LIKE '%/sess-30d/%'; INSERT INTO loaded_files VALUES ('{old[31]}')"],
                        check=True, capture_output=True, env=ENV)
         sync()
-        check(rows(29) == 0 and loaded() == files + 1,
-              f"rows or loaded_files entries over 30 days old were kept: {rows(29)} rows, {loaded()} files")
+        check(rows(30) == 0 and loaded() == files + 1,
+              f"rows or loaded_files entries over 30 days old were kept: {rows(30)} rows, {loaded()} files")
         # A database built by other load code is deleted; the current one is kept.
         stale = os.path.join(cache, "lakehouse-0.duckdb")
         open(stale, "w").close()

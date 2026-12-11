@@ -1,6 +1,6 @@
 -- Load Scout's new raw OTLP-JSON telemetry files into agent_events_base. The local lakehouse keeps
--- the last 30 days, by the upload time in each file's name: older files aren't read, and rows and
--- loaded_files entries of files that have turned 30 days old are deleted.
+-- whole UTC upload days, as Scout keeps its dt= folders: a day goes once it ended more than 30 days
+-- ago. Older files aren't read, and older rows and loaded_files entries are deleted.
 -- A DuckDB port of terraform/azure/databricks/sql/ingest_agent_events.sql.tftpl: the same rows and
 -- values, checked by tests/golden/run_duckdb.py. Run by duckdb_sync.sh, which creates the snapshot
 -- tables first (the view below joins llm_model_prices) and sets root (Scout's folder, / separators),
@@ -10,7 +10,7 @@
 -- AWS does. Attribute maps have sorted keys (first value wins on a duplicate key), so the JSON text
 -- matches AWS's CAST(MAP AS JSON).
 SET VARIABLE troot = getvariable('root') || '/telemetry/';
-SET VARIABLE cutoff = make_timestamp(epoch_us(get_current_timestamp())) - INTERVAL 30 DAY;
+SET VARIABLE cutoff = CAST(make_timestamp(epoch_us(get_current_timestamp())) - INTERVAL 30 DAY AS DATE);
 CREATE TABLE IF NOT EXISTS loaded_files (path VARCHAR PRIMARY KEY);
 
 -- Upload time from a file name: <YYYYMMDD_HHMMSS.mmm>_<uuid>_... (minted by our exporter, UTC);
