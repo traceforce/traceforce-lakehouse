@@ -63,8 +63,8 @@ Decoded columns (`[]` = JSON text array):
   org custom type, exported as `custom_<id>` (e.g. `custom_100001`)
 - `org_sensitive_data_custom_types`: `category`
 - `prompt_injection_findings`: `finding_status`
-- the three findings tables: `review_verdict`, `review_reason`. The `FindingReviewReasonCode` names
-  share no prefix, so `review_reason` is the whole name lowercased (e.g. `not_reviewed_no_session`)
+- the three findings tables: `review_verdict`, `review_reason` (e.g. `real_action`,
+  `not_reviewed_no_session`, `failed`)
 - `sandboxes`: `runtime_type`
 - `agent_accounts`: `agent_type`, `plan`
 - `agent_instances`: `agent_type`, `agent_deployment`, `unknown_plan_reason`, `model_host`
