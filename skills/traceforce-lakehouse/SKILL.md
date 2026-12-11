@@ -189,9 +189,6 @@ Athena. The database opens read-only, with no access to other files or the netwo
   can mean the policy was off. Say so when an answer is empty or thin.
 - Query `agent_events` (its `cost_usd` includes the list-price estimate), not the loader's own
   `agent_events_base`, `loaded_files` and `snapshot_generation`.
-- The metadata tables keep the column types DuckDB read from Scout's snapshot: timestamps are
-  `TIMESTAMP WITH TIME ZONE`, and a column empty in every row has type `NULL`. `CAST` when a
-  comparison or join fails.
 
 The reference/* schema is identical, but its example SQL is Athena/Trino. Translate to DuckDB SQL:
 - `json_extract_scalar(x, '$.gen_ai.tool.name')` -> `json_extract_string(x, '$."gen_ai.tool.name"')` —
