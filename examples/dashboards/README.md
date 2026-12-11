@@ -12,11 +12,12 @@ On GCP, the same two dashboards are also in the TraceForce console (Lakehouse in
 BigQuery from your browser with your own Google sign-in, with nothing to install. Set them up in
 Settings › Lakehouse, step 3.
 
-## Run it (Athena, BigQuery, Databricks or Snowflake)
+## Run it (Athena, BigQuery, Databricks, Snowflake or DuckDB)
 
 In Claude Code with the `traceforce-lakehouse` plugin installed, type `/traceforce-lakehouse:dashboards` (or ask Claude to
 open the dashboards), adding `--cloud gcp` for a GCP lakehouse, `--cloud databricks` for an Azure
-Databricks one or `--cloud snowflake` for a Snowflake one (on AWS or Azure). It checks your access,
+Databricks one, `--cloud snowflake` for a Snowflake one (on AWS or Azure) or `--cloud duckdb` for a
+trial device's local lakehouse. It checks your access,
 starts the server in the background and opens your browser, or tells you exactly what to fix. The
 server stops when the Claude Code session ends.
 
@@ -27,12 +28,13 @@ node serve.mjs --open              # AWS: check access, start the server, open h
 node serve.mjs --cloud gcp --open  # the same for a GCP (BigQuery) lakehouse
 node serve.mjs --cloud databricks --open  # the same for an Azure Databricks lakehouse
 node serve.mjs --cloud snowflake --open   # the same for a Snowflake lakehouse (AWS or Azure)
+node serve.mjs --cloud duckdb --open      # the same for this trial device's local lakehouse
 node serve.mjs --cloud gcp,aws --open  # both, merged into one view
 ```
 
 | flag | does |
 |---|---|
-| `--cloud aws\|gcp\|databricks\|snowflake\|gcp,aws` | the lakehouse's engine: Athena on AWS (default), BigQuery on GCP, Databricks SQL on Azure Databricks, Snowflake on AWS or Azure, or several merged (see below) |
+| `--cloud aws\|gcp\|databricks\|snowflake\|duckdb\|gcp,aws` | the lakehouse's engine: Athena on AWS (default), BigQuery on GCP, Databricks SQL on Azure Databricks, Snowflake on AWS or Azure, DuckDB on a trial device, or several merged (see below) |
 | `--open` | open the home page in your browser once the server is up |
 | `--check` | only check access, then exit (0 = ready, 2 = something to fix) |
 | `--no-check` | skip the access check |
@@ -53,6 +55,8 @@ Before serving, `serve.mjs` checks, in order:
   are all set (key-pair sign-in) or none are (a `connections.toml` connection), and a small query on the
   `traceforce_lakehouse` database succeeds as the reader role, which shows who you're signed in as, in
   which account. It may resume the query warehouse.
+- **DuckDB:** Scout's lakehouse folder is on this device, the duckdb CLI (1.3 or newer) is installed,
+  and a small query on the local lakehouse succeeds.
 
 The first check that fails stops it with what's wrong and the fix, for example:
 
@@ -101,9 +105,12 @@ skill's query script, so it needs the same credentials:
   lakehouse's query warehouse, `traceforce_lakehouse_query`, and use its credits: opening a page resumes
   it if it's suspended (billed for at least a minute), and a page runs its queries at once, so they may
   queue there. Each query may run up to 590 s.
+- **DuckDB:** `duckdb_query.sh`, with the duckdb CLI, 1.3 or newer, and no sign-in. Before each query it
+  loads what is new in Scout's lakehouse folder into its database in your user cache (the skill's
+  `SKILL.md`, "Local (DuckDB, trial)"), which keeps the last 30 days of activity.
 
 If a page later says it couldn't load from the lake, the terminal running the server shows Athena's,
-BigQuery's, Databricks' or Snowflake's error.
+BigQuery's, Databricks', Snowflake's or DuckDB's error.
 
 Each page fetches what it shows when it needs it, and keeps it in memory until you reload. A reload
 queries the lake again. Athena itself keeps each query's result in the workgroup's S3 result location,
@@ -136,12 +143,14 @@ shared/proto-names.js      data type, risky action and category names from scout
 <dashboard>/queries/bigquery/*.sql  the same queries in GoogleSQL, for --cloud gcp
 <dashboard>/queries/databricks/*.sql  the same queries in Databricks SQL, for --cloud databricks
 <dashboard>/queries/snowflake/*.sql  the same queries in Snowflake SQL, for --cloud snowflake
+<dashboard>/queries/duckdb/*.sql  the same queries in DuckDB SQL, for --cloud duckdb
 ```
 
 ## Add a dashboard
 
 Make a folder with an `index.html`, a `queries/` folder (and `queries/bigquery/` for GCP,
-`queries/databricks/` for Azure Databricks, `queries/snowflake/` for Snowflake) and an `api.mjs`. The
+`queries/databricks/` for Azure Databricks, `queries/snowflake/` for Snowflake, `queries/duckdb/` for the
+local lakehouse) and an `api.mjs`. The
 server picks up every folder that has an `api.mjs`, serves it at `/<folder>/` and lists it on the home
 page.
 
@@ -178,3 +187,9 @@ and schema, and the session's time zone to UTC); table, column and output names 
 `TO_CHAR(..., 'YYYY-MM-DD HH24:MI:SS.FF6')`. A `GROUP BY` name that is both a source column and an
 output alias groups by the source column, so group by position or by a CTE's column. Write regexes in
 `$$...$$`, so their backslashes aren't escapes.
+`queries/duckdb/*.sql` is the same in DuckDB SQL: tables unqualified, as in the cloud (the script sets the
+session's time zone to UTC); timestamps printed with `strftime(..., '%Y-%m-%d %H:%M:%S.%f')`, since a
+plain cast drops trailing zeros; `count(*) FILTER (WHERE ...)` for `count_if`, which returns NULL when
+every row's condition is NULL; and `json_value(...) ->> '$'` for `json_extract_scalar`.
+`tests/dashboards/compare_on_fixture.mjs` checks the Snowflake versions against Athena, and with
+`--duckdb` the DuckDB ones.

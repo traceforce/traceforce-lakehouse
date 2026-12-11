@@ -1,7 +1,8 @@
 #!/usr/bin/env node
-// The dashboards' per-engine SQL logic (examples/dashboards/engines.mjs) and the Snowflake queries' static
-// rules, offline: no server, no cloud. The Snowflake cases run the real snowflake_query.sh with a partial
-// SNOWFLAKE_* set, so its read-only scan runs and then it stops before connecting.
+// The dashboards' per-engine SQL logic (examples/dashboards/engines.mjs), the Snowflake queries' static
+// rules and the Snowflake and DuckDB queries' columns, offline: no server, no cloud. The Snowflake cases run
+// the real snowflake_query.sh with a partial SNOWFLAKE_* set, so its read-only scan runs and then it stops
+// before connecting.
 //
 //   node tests/dashboards/test_engines.mjs            # needs Node 18 or later and bash
 //   node tests/dashboards/test_engines.mjs --update   # rewrite engine_sql.sha256.json after a deliberate SQL change
@@ -368,12 +369,15 @@ function outputColumns(sql) {
   });
 }
 const placeholders = sql => [...new Set([...sql.matchAll(/\{\{(\w+)\}\}/g)].map(m => m[1]))].sort();
-test("every Snowflake query returns the Athena original's columns, in order, and takes its parameters", () => {
-  for (const d of dashboards) for (const f of sqlFiles(d.dir, sf)) {
-    const athena = readFileSync(join(d.dir, ENGINES.aws.queries, f), "utf8");
-    const snowflake = readFileSync(join(d.dir, sf.queries, f), "utf8");
-    assert.deepEqual(outputColumns(snowflake), outputColumns(athena), `${d.name}/${f}: columns`);
-    assert.deepEqual(placeholders(snowflake), placeholders(athena), `${d.name}/${f}: parameters`);
+test("every Snowflake and DuckDB query returns the Athena original's columns, in order, and takes its parameters", () => {
+  for (const engine of [sf, ENGINES.duckdb]) for (const d of dashboards) {
+    assert.deepEqual(sqlFiles(d.dir, engine), sqlFiles(d.dir, ENGINES.aws), `${d.name}/${engine.queries}: files`);
+    for (const f of sqlFiles(d.dir, engine)) {
+      const athena = readFileSync(join(d.dir, ENGINES.aws.queries, f), "utf8");
+      const other = readFileSync(join(d.dir, engine.queries, f), "utf8");
+      assert.deepEqual(outputColumns(other), outputColumns(athena), `${d.name}/${engine.queries}/${f}: columns`);
+      assert.deepEqual(placeholders(other), placeholders(athena), `${d.name}/${engine.queries}/${f}: parameters`);
+    }
   }
 });
 test("negative control: a dropped column or filter is caught", () => {
