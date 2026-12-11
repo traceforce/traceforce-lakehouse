@@ -150,8 +150,24 @@ resource "google_cloud_run_v2_job_iam_member" "reviewer_scheduler" {
   member   = google_service_account.reviewer_scheduler.member
 }
 
+# New IAM grants take a few minutes to reach every Google service. A run before that gets 403 from Vertex AI or
+# BigQuery, and each of its findings loses one of its two tries. Thus the schedule starts after this wait, and apply
+# returns after it, so a manual run right after apply works too. Same wait as the lakehouse module (terraform/gcp).
+resource "time_sleep" "iam_propagation" {
+  depends_on = [
+    google_project_iam_member.reviewer,
+    google_bigquery_dataset_iam_member.reviewer,
+    google_bigquery_connection_iam_member.reviewer,
+    google_storage_bucket_iam_member.reviewer,
+    google_secret_manager_secret_iam_member.reviewer,
+    google_cloud_run_v2_job_iam_member.reviewer_scheduler,
+  ]
+  triggers        = { sa = google_service_account.reviewer.member }
+  create_duration = "180s"
+}
+
 resource "google_cloud_scheduler_job" "reviewer" {
-  depends_on = [google_cloud_run_v2_job_iam_member.reviewer_scheduler]
+  depends_on = [time_sleep.iam_propagation]
   name       = local.reviewer_name
   region     = local.reviewer_region
   schedule   = "0 * * * *"
