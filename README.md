@@ -400,21 +400,23 @@ APIs — in practice **project Owner**.
 
 **Optional: AI finding reviewer.** A separate module: a Cloud Run job in the lakehouse's project reviews
 TraceForce findings with Gemini on Vertex AI every hour, using the lakehouse session data. The model is called
-in the lakehouse's multi-region, so the lakehouse must be in the US or the EU. The TraceForce console renders
-the inputs. Add the module next to the lakehouse module and apply:
+in the lakehouse's multi-region, so the lakehouse must be in the US or the EU. The job may use only the objects
+under `logs_prefix`. With a prefix, the logs bucket needs uniform bucket-level access, since that limit is an IAM
+condition. The TraceForce console renders the inputs. Add the module next to the lakehouse module and apply:
 
 ```hcl
 module "traceforce_finding_reviewer" {
   source = "github.com/traceforce/traceforce-lakehouse//terraform/gcp-finding-reviewer?ref=1.11.0"
 
   logs_bucket         = module.traceforce_lakehouse.logs_bucket
+  logs_prefix         = module.traceforce_lakehouse.logs_prefix
   dataset_id          = module.traceforce_lakehouse.dataset_id
   bigquery_connection = module.traceforce_lakehouse.bigquery_connection
 
   image                    = "<from the console>"
   traceforce_api_url       = "https://api.traceforce.co"
   traceforce_client_id     = var.traceforce_client_id     # one of your API clients (Settings > API Clients)
-  traceforce_client_secret = var.traceforce_client_secret # kept in Secret Manager and the Terraform state
+  traceforce_client_secret = var.traceforce_client_secret # both kept in one Secret Manager secret and the Terraform state
 }
 ```
 

@@ -5,6 +5,16 @@ variable "logs_bucket" {
   type        = string
 }
 
+variable "logs_prefix" {
+  description = "TraceForce's key prefix in the logs bucket (module.traceforce_lakehouse.logs_prefix). The reviewer may use only the objects under it."
+  type        = string
+
+  validation {
+    condition     = !startswith(var.logs_prefix, "/") && !endswith(var.logs_prefix, "/")
+    error_message = "logs_prefix must not start or end with '/'."
+  }
+}
+
 variable "dataset_id" {
   description = "The lakehouse dataset (module.traceforce_lakehouse.dataset_id)."
   type        = string
@@ -36,8 +46,9 @@ variable "traceforce_api_url" {
 }
 
 variable "traceforce_client_id" {
-  description = "Client ID of one of your TraceForce API clients (Settings > API Clients)."
+  description = "Client ID of one of your TraceForce API clients (Settings > API Clients). Stored in this project's Secret Manager secret and in the Terraform state."
   type        = string
+  sensitive   = true
 
   validation {
     condition     = length(trimspace(var.traceforce_client_id)) > 0
@@ -46,7 +57,7 @@ variable "traceforce_client_id" {
 }
 
 variable "traceforce_client_secret" {
-  description = "Client secret of that TraceForce API client. Kept in this project's Secret Manager and in the Terraform state."
+  description = "Client secret of that TraceForce API client. Stored in this project's Secret Manager secret and in the Terraform state."
   type        = string
   sensitive   = true
 
@@ -54,10 +65,4 @@ variable "traceforce_client_secret" {
     condition     = length(trimspace(var.traceforce_client_secret)) > 0
     error_message = "traceforce_client_secret must not be empty."
   }
-}
-
-variable "region" {
-  description = "Where the job and its schedule run. Default: the lakehouse's region, or us-central1 for a US and europe-west1 for an EU lakehouse."
-  type        = string
-  default     = null
 }

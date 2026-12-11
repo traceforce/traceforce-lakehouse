@@ -10,7 +10,7 @@ locals {
   project       = data.google_project.this.project_id
   reviewer_name = "traceforce-finding-reviewer"
   # The job runs where the lakehouse is: its region, or a region in its multi-region.
-  reviewer_region = coalesce(var.region, lookup({ US = "us-central1", EU = "europe-west1" }, upper(var.bigquery_connection.location), lower(var.bigquery_connection.location)))
+  reviewer_region = lookup({ US = "us-central1", EU = "europe-west1" }, upper(var.bigquery_connection.location), lower(var.bigquery_connection.location))
   # The job's timeout: 55 minutes, under the hourly schedule, so runs never overlap. The job gets the same value
   # (JOB_TIMEOUT_SECONDS): it stops claiming 10 minutes before it and finishes what it claimed.
   reviewer_timeout_seconds = 3300
@@ -49,34 +49,48 @@ resource "google_bigquery_connection_iam_member" "reviewer" {
   member        = google_service_account.reviewer.member
 }
 
-# Reads the evidence objects and writes the explanation files next to them.
+# Reads the evidence objects and writes the explanation files next to them, under TraceForce's prefix only. The job
+# reads and writes by name and never lists. IAM conditions on a bucket need uniform bucket-level access.
 resource "google_storage_bucket_iam_member" "reviewer" {
   bucket = var.logs_bucket
   role   = "roles/storage.objectUser"
   member = google_service_account.reviewer.member
+
+  dynamic "condition" {
+    for_each = var.logs_prefix == "" ? [] : [var.logs_prefix]
+    content {
+      title       = "traceforce-prefix-only"
+      description = "Only the objects under TraceForce's prefix"
+      expression  = "resource.name.startsWith(\"projects/_/buckets/${var.logs_bucket}/objects/${condition.value}/\")"
+    }
+  }
 }
 
-resource "google_secret_manager_secret" "reviewer_client_secret" {
+# The org's API client, as one secret (client ID and secret), like the collectors.
+resource "google_secret_manager_secret" "reviewer_credential" {
   depends_on = [google_project_service.reviewer_apis]
-  secret_id  = "${local.reviewer_name}-client-secret"
+  secret_id  = "${local.reviewer_name}-credential"
   replication {
     auto {}
   }
 }
 
-resource "google_secret_manager_secret_version" "reviewer_client_secret" {
-  secret      = google_secret_manager_secret.reviewer_client_secret.id
-  secret_data = var.traceforce_client_secret
+resource "google_secret_manager_secret_version" "reviewer_credential" {
+  secret = google_secret_manager_secret.reviewer_credential.id
+  secret_data = jsonencode({
+    client_id     = var.traceforce_client_id
+    client_secret = var.traceforce_client_secret
+  })
 }
 
 resource "google_secret_manager_secret_iam_member" "reviewer" {
-  secret_id = google_secret_manager_secret.reviewer_client_secret.id
+  secret_id = google_secret_manager_secret.reviewer_credential.id
   role      = "roles/secretmanager.secretAccessor"
   member    = google_service_account.reviewer.member
 }
 
 resource "google_cloud_run_v2_job" "reviewer" {
-  depends_on          = [google_project_service.reviewer_apis, google_secret_manager_secret_version.reviewer_client_secret, google_secret_manager_secret_iam_member.reviewer]
+  depends_on          = [google_project_service.reviewer_apis, google_secret_manager_secret_version.reviewer_credential, google_secret_manager_secret_iam_member.reviewer]
   name                = local.reviewer_name
   location            = local.reviewer_region
   deletion_protection = false
@@ -110,14 +124,10 @@ resource "google_cloud_run_v2_job" "reviewer" {
           value = var.traceforce_api_url
         }
         env {
-          name  = "TRACEFORCE_CLIENT_ID"
-          value = var.traceforce_client_id
-        }
-        env {
-          name = "TRACEFORCE_CLIENT_SECRET"
+          name = "TRACEFORCE_CREDENTIAL" # {"client_id": ..., "client_secret": ...}
           value_source {
             secret_key_ref {
-              secret  = google_secret_manager_secret.reviewer_client_secret.secret_id
+              secret  = google_secret_manager_secret.reviewer_credential.secret_id
               version = "latest"
             }
           }
