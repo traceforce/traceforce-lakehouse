@@ -103,7 +103,7 @@ Enum keys inside JSON columns are decoded the same way (`k[]` = every element of
   `tools.tools[].permission_type`
 - `agent_issues`, `mcp_server_issues`: `metadata.resolutionReason`, `metadata.dismissalReason`
 - the three findings tables: `review_facts.environment`, `.user_asked`, `.injection_followed`,
-  `.injection_source`, `.went_somewhere`, `.bulk`
+  `.injection_source`, `.went_somewhere`, and `.bulk` (sensitive_data_findings only, set by TraceForce)
 
 Only an integer at a listed key is decoded; a missing key, null, string or non-integer number is
 left as is. A listed column is re-encoded as compact JSON with sorted keys.
