@@ -98,7 +98,7 @@ IAM resources in that account; deploy in the bucket's region.
    }
 
    module "traceforce_lakehouse" {
-     source      = "github.com/traceforce/traceforce-lakehouse//terraform/aws/athena?ref=1.10.0"
+     source      = "github.com/traceforce/traceforce-lakehouse//terraform/aws/athena?ref=1.11.0"
      logs_bucket = "acme-traceforce-logs"
      logs_prefix = "traceforce" # "" if TraceForce writes at the bucket root
 
@@ -233,7 +233,7 @@ Snowflake, `alarm_notification_email`), `create_glue_integration` (no Glue), and
    }
 
    module "traceforce_lakehouse" {
-     source      = "github.com/traceforce/traceforce-lakehouse//terraform/aws/snowflake?ref=1.10.0"
+     source      = "github.com/traceforce/traceforce-lakehouse//terraform/aws/snowflake?ref=1.11.0"
      logs_bucket = "acme-traceforce-logs"
      logs_prefix = "traceforce" # "" if TraceForce writes at the bucket root
 
@@ -379,7 +379,7 @@ APIs — in practice **project Owner**.
    }
 
    module "traceforce_lakehouse" {
-     source      = "github.com/traceforce/traceforce-lakehouse//terraform/gcp?ref=1.10.0"
+     source      = "github.com/traceforce/traceforce-lakehouse//terraform/gcp?ref=1.11.0"
      logs_bucket = "acme-traceforce-logs"
      logs_prefix = "traceforce" # "" if TraceForce writes at the bucket root
 
@@ -397,6 +397,29 @@ APIs — in practice **project Owner**.
    `traceforce_lakehouse` dataset.
 
    The first load runs within the hour and covers the last few days.
+
+**Optional: AI finding reviewer.** A separate module: a Cloud Run job in the lakehouse's project reviews
+TraceForce findings with Gemini on Vertex AI every hour, using the lakehouse session data. The model is called
+in the lakehouse's multi-region, so the lakehouse must be in the US or the EU. The job may use only the objects
+under `logs_prefix`. With a prefix, the logs bucket needs uniform bucket-level access, since that limit is an IAM
+condition. Apply waits 3 minutes at the end, so the new permissions reach all Google services before the first
+run. The TraceForce console renders the inputs. Add the module next to the lakehouse module and apply:
+
+```hcl
+module "traceforce_finding_reviewer" {
+  source = "github.com/traceforce/traceforce-lakehouse//terraform/gcp-finding-reviewer?ref=1.11.0"
+
+  logs_bucket         = module.traceforce_lakehouse.logs_bucket
+  logs_prefix         = module.traceforce_lakehouse.logs_prefix
+  dataset_id          = module.traceforce_lakehouse.dataset_id
+  bigquery_connection = module.traceforce_lakehouse.bigquery_connection
+
+  image                    = "<from the console>"
+  traceforce_api_url       = "https://api.traceforce.co"
+  traceforce_client_id     = var.traceforce_client_id     # one of your API clients (Settings > API Clients)
+  traceforce_client_secret = var.traceforce_client_secret # both kept in one Secret Manager secret and the Terraform state
+}
+```
 
 </details>
 
@@ -494,7 +517,7 @@ APIs — in practice **project Owner**.
    }
 
    module "traceforce_lakehouse" {
-     source = "github.com/traceforce/traceforce-lakehouse//terraform/azure/snowflake?ref=1.10.0"
+     source = "github.com/traceforce/traceforce-lakehouse//terraform/azure/snowflake?ref=1.11.0"
 
      # Must be globally unique across all of Azure (storage account names share one namespace
      # account-wide) and stable for the life of the deployment: changing it later destroys and
@@ -684,7 +707,7 @@ The first load runs within the hour and covers the last few days.
    }
 
    module "traceforce_lakehouse" {
-     source = "github.com/traceforce/traceforce-lakehouse//terraform/azure/databricks?ref=1.10.0"
+     source = "github.com/traceforce/traceforce-lakehouse//terraform/azure/databricks?ref=1.11.0"
 
      # Must be globally unique across all of Azure (storage account names share one namespace
      # account-wide) and stable for the life of the deployment: changing it later destroys and
