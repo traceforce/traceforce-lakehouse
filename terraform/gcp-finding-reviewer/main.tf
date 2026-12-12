@@ -11,9 +11,10 @@ locals {
   reviewer_name = "traceforce-finding-reviewer"
   # The job runs where the lakehouse is: its region, or a region in its multi-region.
   reviewer_region = lookup({ US = "us-central1", EU = "europe-west1" }, upper(var.bigquery_connection.location), lower(var.bigquery_connection.location))
-  # The job's timeout: 55 minutes, under the hourly schedule, so runs never overlap. The job gets the same value
+  # The job's timeout: 30 minutes, under the hourly schedule, so runs never overlap. It is the maximum on AWS Lambda,
+  # where the AWS version runs, so every cloud claims for the same window. The job gets the same value
   # (JOB_TIMEOUT_SECONDS): it stops claiming 10 minutes before it and finishes what it claimed.
-  reviewer_timeout_seconds = 3300
+  reviewer_timeout_seconds = 1800
 }
 
 resource "google_project_service" "reviewer_apis" {
