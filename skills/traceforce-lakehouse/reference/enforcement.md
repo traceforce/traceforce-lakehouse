@@ -6,8 +6,9 @@ recorded directly — see the authoritative source below. Historically it had to
 from the agent_events logs per agent using the literals further down; that path is now the
 fallback, not the primary answer.
 
-**Authoritative source (ENG-654): the `enforcement_events` table.** Scout's hook now records what
-it enforced — block/warn × deny/ask/deny_once/allowed_after_warn, per control and surface, plus
+**Authoritative source (ENG-654): the `enforcement_events` table.** Scout's hooks now record what
+they enforce (and Scout's proxy and browser extension record the Identity Federation sign-ins they
+block) — block/warn × deny/ask/deny_once/allowed_after_warn, per control and surface, plus
 the user's approval of an ask (`ask_approved`, written by the collector) — as a
 structured, append-only ledger, mirrored to the lakehouse as `enforcement_events` (see
 `tables/enforcement_events.md`). Prefer it for "what did TraceForce prevent" — **when it has
@@ -74,6 +75,12 @@ file's override pairs on its own `correlation_id`), but a count is per attempt:
   3 seconds of the last copy it kept; the SQL below starts a new attempt after any gap over 3 seconds.
   They differ only for a run of copies each under 3 seconds apart that lasts longer than 3 seconds,
   which a double-fired hook does not produce.
+- An Identity Federation sign-in row (`surface = 'sign_in'`) has no session and no attempt id, and
+  one sign-in takes several steps, each blocked and recorded. Rows with the same agent and device
+  are one attempt when they land within 60 seconds: the tile keeps the first row and starts a new
+  attempt with the first row more than 60 seconds after it; the SQL below starts one after any gap
+  over 60 seconds. The account is not in the lake (see `customer_storage`), so two different emails
+  tried within the minute count once.
 - An attempt is prevented when any of its rows is (a file the user let through leaves the others
   prevented); it is pending only when every row is pending.
 
@@ -186,22 +193,27 @@ l3 AS (SELECT node, MIN(lbl) AS lbl FROM (SELECT node, lbl FROM l2 UNION ALL
 l4 AS (SELECT node, MIN(lbl) AS lbl FROM (SELECT node, lbl FROM l3 UNION ALL
          SELECT e.b AS node, l.lbl FROM edges e JOIN l3 l ON l.node = e.a) t GROUP BY node),
 -- Rows with no id at all (Cursor file-read / MCP callbacks, Copilot prompts): copies of one hook
--- fire land within 3 seconds, so cluster them on the tile's id-less identity and time.
+-- fire land within 3 seconds, so cluster them on the tile's id-less identity and time. Identity
+-- Federation sign-ins (no session) cluster per agent and device within 60 seconds instead.
 idless AS (
-  SELECT final, detected_at,
-         concat('t|', org_id, '|', agent_type, '|', COALESCE(device_id, ''), '|', conversation_external_id, '|',
+  SELECT final, detected_at, surface = 'sign_in' AS sign_in,
+         CASE WHEN surface = 'sign_in'
+              THEN concat('s|', org_id, '|', agent_type, '|', COALESCE(device_id, ''))
+              ELSE concat('t|', org_id, '|', agent_type, '|', COALESCE(device_id, ''), '|', conversation_external_id, '|',
                 CASE WHEN control = 'sensitive_data' THEN 'sensitive_data' ELSE 'risky_action' END, '|',
                 CASE WHEN surface IN ('prompt', 'prompt_file') THEN 'prompt' ELSE 'tool_call' END, '|',
                 CASE WHEN surface IN ('prompt', 'prompt_file') THEN 'prompt with sensitive data'
                      ELSE COALESCE(tool_name, 'tool') END, '|',
-                COALESCE(substr(description, 1, 600), ''), '|', mode) AS grp
+                COALESCE(substr(description, 1, 600), ''), '|', mode) END AS grp
   FROM keyed WHERE own_key IS NULL AND corr_key IS NULL
 ),
 islands AS (
   SELECT final, grp,
-         SUM(CASE WHEN prev IS NULL OR detected_at > prev + INTERVAL '3' SECOND THEN 1 ELSE 0 END)
+         SUM(CASE WHEN prev IS NULL
+                    OR detected_at > prev + (CASE WHEN sign_in THEN INTERVAL '60' SECOND ELSE INTERVAL '3' SECOND END)
+                  THEN 1 ELSE 0 END)
            OVER (PARTITION BY grp ORDER BY detected_at ROWS UNBOUNDED PRECEDING) AS n
-  FROM (SELECT final, grp, detected_at,
+  FROM (SELECT final, grp, sign_in, detected_at,
                LAG(detected_at) OVER (PARTITION BY grp ORDER BY detected_at) AS prev
         FROM idless) t
 ),
@@ -217,7 +229,13 @@ FROM (SELECT attempt, MAX(final) AS f FROM attempts GROUP BY attempt) per_attemp
 ```
 
 It covers
-the hook-enforced agents (Claude Code, ChatGPT Codex, GitHub Copilot CLI, Cursor). The per-agent
+the hook-enforced agents (Claude Code, ChatGPT Codex, GitHub Copilot CLI, Cursor), and Identity
+Federation's sign-in block (`control = 'identity_federation'`, `surface = 'sign_in'`): a sign-in with
+an email whose domain the policy does not allow, stopped by Scout's proxy (Windows and macOS) or the
+browser extension, for Claude, ChatGPT, Cursor, Microsoft Copilot and GitHub Copilot (Claude Code
+and Codex sign in on Claude's and ChatGPT's pages: such a row is filed under the agent the device
+enforces Identity Federation on, and under Claude or ChatGPT when it enforces both, its description
+then naming both). A sign-in row's evidence is the account, in the customer's storage. The per-agent
 heuristics below remain the fallback for activity that predates the ledger (or a lakehouse where it
 is not yet populated), and for surfaces the hook does not cover — notably the Cowork inline proxy.
 
