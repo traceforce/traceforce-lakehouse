@@ -101,6 +101,15 @@ resource "aws_iam_role_policy" "reviewer" {
         Action   = ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"]
         Resource = ["arn:${local.partition}:bedrock:${local.region}:${local.account_id}:inference-profile/${local.bedrock_geo}.anthropic.claude-*", "arn:${local.partition}:bedrock:*::foundation-model/anthropic.claude-*"]
       },
+      # The first Claude call in an account subscribes it to the model in AWS Marketplace, so no one enables it by hand.
+      # Only Bedrock can use these, on that call.
+      {
+        Sid       = "ClaudeFirstUse"
+        Effect    = "Allow"
+        Action    = ["aws-marketplace:Subscribe", "aws-marketplace:Unsubscribe", "aws-marketplace:ViewSubscriptions"]
+        Resource  = "*"
+        Condition = { StringEquals = { "aws:CalledViaLast" = "bedrock.amazonaws.com" } }
+      },
       {
         Sid      = "Credential"
         Effect   = "Allow"
