@@ -113,6 +113,10 @@ resource "google_cloud_run_v2_job" "reviewer" {
           value = local.project
         }
         env {
+          name  = "LAKE" # the lakehouse's engine
+          value = "bigquery"
+        }
+        env {
           name  = "BIGQUERY_DATASET"
           value = var.dataset_id
         }
