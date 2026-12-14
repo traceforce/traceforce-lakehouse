@@ -16,13 +16,8 @@ variable "logs_prefix" {
 }
 
 variable "dataset_id" {
-  description = "The lakehouse dataset (module.traceforce_lakehouse.dataset_id)."
+  description = "The lakehouse dataset (module.traceforce_lakehouse.dataset_id): the reviewer reads agent_events there."
   type        = string
-
-  validation {
-    condition     = var.dataset_id == "traceforce_lakehouse"
-    error_message = "The reviewer reads the traceforce_lakehouse dataset: keep the lakehouse module's default dataset_id."
-  }
 }
 
 variable "bigquery_connection" {
