@@ -138,33 +138,6 @@ move itself changes no resources; from 1.7.3, `terraform plan` shows one additio
 policy on the Athena results bucket (new in 1.8.0). Bumping only
 `?ref=` on the old path stops with an error naming the new path, before anything is planned.
 
-**Optional: AI finding reviewer.** A separate module: a Lambda function in the lakehouse's account
-reviews TraceForce findings with Claude on Amazon Bedrock every hour, using the lakehouse session data.
-The model is called through the inference profile of the lakehouse's geography, so the lakehouse must
-be in a US, EU, Japan or Australia region. The function may use only the objects under `logs_prefix`.
-The account needs access to Claude Opus 5.5 on Bedrock (Bedrock console > Model catalog; Anthropic
-models need a use-case form once per account). The TraceForce console renders the inputs and gives
-the function's package, `reviewer.zip`. Put it next to `main.tf`, add the module next to the lakehouse
-module and apply:
-
-```hcl
-module "traceforce_finding_reviewer" {
-  source = "github.com/traceforce/traceforce-lakehouse//terraform/aws-finding-reviewer?ref=1.11.0"
-
-  logs_bucket       = module.traceforce_lakehouse.logs_bucket
-  logs_prefix       = module.traceforce_lakehouse.logs_prefix
-  logs_kms_key_arn  = module.traceforce_lakehouse.logs_kms_key_arn
-  athena_workgroup  = module.traceforce_lakehouse.athena_workgroup
-  agent_events_fqn  = module.traceforce_lakehouse.agent_events_fqn
-  query_policy_json = module.traceforce_lakehouse.query_policy_json
-
-  reviewer_zip             = "reviewer.zip" # from the console
-  traceforce_api_url       = "https://api.traceforce.co"
-  traceforce_client_id     = var.traceforce_client_id     # one of your API clients (Settings > API Clients)
-  traceforce_client_secret = var.traceforce_client_secret # both kept in one Secrets Manager secret and the Terraform state
-}
-```
-
 </details>
 
 <details>
