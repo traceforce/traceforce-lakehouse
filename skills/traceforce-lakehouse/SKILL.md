@@ -204,8 +204,10 @@ covers flagged operations.
 
 ## AI-reviewed findings
 
-The console hides findings the AI review dismissed. To match it, keep a finding only when
-`review_verdict IS NULL OR review_verdict NOT IN ('false_positive', 'benign_positive')`.
+Every finding stays in the tables, whatever the AI review concluded. `review_verdict`
+'false_positive' or 'benign_positive' means the AI review judged the finding not a real risk.
+Keep those findings in answers and give the verdict with them; leave them out only when the user
+asks.
 
 ## Known gaps
 
