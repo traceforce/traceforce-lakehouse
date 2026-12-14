@@ -8,7 +8,7 @@ fallback, not the primary answer.
 
 **Authoritative source (ENG-654): the `enforcement_events` table.** Scout's hooks now record what
 they enforce (and Scout's proxy and browser extension record the Identity Federation sign-ins they
-block) — block/warn × deny/ask/deny_once/allowed_after_warn, per control and surface, plus
+block, and the proxy the Claude and ChatGPT prompts it refuses for their plan) — block/warn × deny/ask/deny_once/allowed_after_warn, per control and surface, plus
 the user's approval of an ask (`ask_approved`, written by the collector) — as a
 structured, append-only ledger, mirrored to the lakehouse as `enforcement_events` (see
 `tables/enforcement_events.md`). Prefer it for "what did TraceForce prevent" — **when it has
@@ -69,8 +69,9 @@ file's override pairs on its own `correlation_id`), but a count is per attempt:
   shell-form copy of one `PreToolUse`) writes TWO rows for ONE call — they share the `tool_use_id`,
   so they fold into one attempt too. Never count raw `record_id` rows.
 - A row with no correlation id and no attempt id (Cursor's file-read and MCP callbacks, Copilot's
-  prompt blocks) is clustered instead: rows with the same session, kind (sensitive data, or a risky
-  action for the containment and MCP controls), prompt-or-tool, tool name, description and mode are
+  prompt blocks, a Claude prompt the proxy refused for its plan) is clustered instead: rows with the
+  same session, kind (sensitive data, Identity Federation, or a risky action for the containment and
+  MCP controls), prompt-or-tool, tool name, description and mode are
   one attempt when they land within 3 seconds. The tile keeps the first copy and drops any copy within
   3 seconds of the last copy it kept; the SQL below starts a new attempt after any gap over 3 seconds.
   They differ only for a run of copies each under 3 seconds apart that lasts longer than 3 seconds,
@@ -200,9 +201,11 @@ idless AS (
          CASE WHEN surface = 'sign_in'
               THEN concat('s|', org_id, '|', agent_type, '|', COALESCE(device_id, ''))
               ELSE concat('t|', org_id, '|', agent_type, '|', COALESCE(device_id, ''), '|', conversation_external_id, '|',
-                CASE WHEN control = 'sensitive_data' THEN 'sensitive_data' ELSE 'risky_action' END, '|',
+                CASE control WHEN 'sensitive_data' THEN 'sensitive_data'
+                             WHEN 'identity_federation' THEN 'identity_federation' ELSE 'risky_action' END, '|',
                 CASE WHEN surface IN ('prompt', 'prompt_file') THEN 'prompt' ELSE 'tool_call' END, '|',
-                CASE WHEN surface IN ('prompt', 'prompt_file') THEN 'prompt with sensitive data'
+                CASE WHEN control = 'identity_federation' THEN 'prompt on a blocked plan'
+                     WHEN surface IN ('prompt', 'prompt_file') THEN 'prompt with sensitive data'
                      ELSE COALESCE(tool_name, 'tool') END, '|',
                 COALESCE(substr(description, 1, 600), ''), '|', mode) END AS grp
   FROM keyed WHERE own_key IS NULL AND corr_key IS NULL
@@ -235,7 +238,13 @@ an email whose domain the policy does not allow, stopped by Scout's proxy (Windo
 browser extension, for Claude, ChatGPT, Cursor, Microsoft Copilot and GitHub Copilot (Claude Code
 and Codex sign in on Claude's and ChatGPT's pages: such a row is filed under the agent the device
 enforces Identity Federation on, and under Claude or ChatGPT when it enforces both, its description
-then naming both). A sign-in row's evidence is the account, in the customer's storage. The per-agent
+then naming both). It also covers Identity Federation's plan block (`control =
+'identity_federation'`, `surface = 'prompt'`): a prompt refused because the agent is signed in to an
+account on a plan the policy blocks, by the prompt hooks (Claude Code, Codex, Cursor; a Cowork task
+under Claude) and by Scout's proxy (Claude and ChatGPT, Windows and macOS). Its description is the
+plan (`Personal plan not allowed`), and it counts like any other prompt row. A sign-in or plan block
+row's evidence is the account (its email where Scout could read it, and for a plan block its plan),
+never the prompt, in the customer's storage. The per-agent
 heuristics below remain the fallback for activity that predates the ledger (or a lakehouse where it
 is not yet populated), and for surfaces the hook does not cover — notably the Cowork inline proxy.
 
