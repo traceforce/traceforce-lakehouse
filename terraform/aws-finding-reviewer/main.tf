@@ -143,6 +143,7 @@ resource "aws_lambda_function" "reviewer" {
   environment {
     variables = {
       CLOUD                            = "aws"
+      LAKE                             = "athena" # the lakehouse's engine
       ATHENA_WORKGROUP                 = var.athena_workgroup
       ATHENA_TABLE                     = var.agent_events_fqn
       REVIEW_BUCKET                    = var.logs_bucket
