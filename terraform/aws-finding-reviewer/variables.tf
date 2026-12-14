@@ -26,6 +26,16 @@ variable "athena_workgroup" {
   type        = string
 }
 
+variable "agent_events_fqn" {
+  description = "The lakehouse's agent_events table for Athena (module.traceforce_lakehouse.agent_events_fqn): the reviewer reads the sessions there."
+  type        = string
+
+  validation {
+    condition     = can(regex("^\"[^\"]+\"\\.\"[^\"]+\"\\.\"[^\"]+\"$", var.agent_events_fqn))
+    error_message = "agent_events_fqn is \"catalog\".\"namespace\".\"table\", as the lakehouse module writes it."
+  }
+}
+
 variable "query_policy_json" {
   description = "The lakehouse's read-only query policy (module.traceforce_lakehouse.query_policy_json), attached to the reviewer's role."
   type        = string

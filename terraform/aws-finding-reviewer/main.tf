@@ -144,6 +144,7 @@ resource "aws_lambda_function" "reviewer" {
     variables = {
       CLOUD                            = "aws"
       ATHENA_WORKGROUP                 = var.athena_workgroup
+      ATHENA_TABLE                     = var.agent_events_fqn
       REVIEW_BUCKET                    = var.logs_bucket
       JOB_TIMEOUT_SECONDS              = tostring(local.reviewer_timeout_seconds)
       TRACEFORCE_API_URL               = var.traceforce_api_url

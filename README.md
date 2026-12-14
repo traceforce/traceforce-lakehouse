@@ -155,6 +155,7 @@ module "traceforce_finding_reviewer" {
   logs_prefix       = module.traceforce_lakehouse.logs_prefix
   logs_kms_key_arn  = module.traceforce_lakehouse.logs_kms_key_arn
   athena_workgroup  = module.traceforce_lakehouse.athena_workgroup
+  agent_events_fqn  = module.traceforce_lakehouse.agent_events_fqn
   query_policy_json = module.traceforce_lakehouse.query_policy_json
 
   reviewer_zip             = "reviewer.zip" # from the console
