@@ -80,7 +80,7 @@ file's override pairs on its own `correlation_id`), but a count is per attempt:
   one sign-in takes several steps, each blocked and recorded. Rows with the same agent and device
   are one attempt when they land within 60 seconds: the tile keeps the first row and starts a new
   attempt with the first row more than 60 seconds after it; the SQL below starts one after any gap
-  over 60 seconds. The account is not in the lake (see `customer_storage`), so two different emails
+  over 60 seconds. The grouping ignores the account (`account_email`), so two different emails
   tried within the minute count once.
 - An attempt is prevented when any of its rows is (a file the user let through leaves the others
   prevented); it is pending only when every row is pending.
@@ -243,8 +243,8 @@ then naming both). It also covers Identity Federation's plan block (`control =
 account on a plan the policy blocks, by the prompt hooks (Claude Code, Codex, Cursor; a Cowork task
 under Claude) and by Scout's proxy (Claude and ChatGPT, Windows and macOS). Its description is the
 plan (`Personal plan not allowed`), and it counts like any other prompt row. A sign-in or plan block
-row's evidence is the account (its email where Scout could read it, and for a plan block its plan),
-never the prompt, in the customer's storage. The per-agent
+row's evidence is the account on the row itself: `account_email` (where Scout could read it) and,
+for a plan block, `account_plan`. Never the prompt, and nothing in `customer_storage`. The per-agent
 heuristics below remain the fallback for activity that predates the ledger (or a lakehouse where it
 is not yet populated), and for surfaces the hook does not cover — notably the Cowork inline proxy.
 
