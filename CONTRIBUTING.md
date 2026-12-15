@@ -38,7 +38,8 @@ Tests the hooks don't run:
   policy, stage names, its region, bucket and warehouse checks, and the dashboards' token relay,
   with mocked providers, no cloud access: `cd terraform/aws/snowflake && terraform init
   -backend=false && terraform test`. Needs Terraform 1.7 or newer.
-- the Azure Snowflake module's dashboards token relay, with mocked providers, no cloud access:
+- the Azure Snowflake module's dashboards token relay and warehouse check, with mocked providers,
+  no cloud access:
   `cd terraform/azure/snowflake && terraform init -backend=false && terraform test`. Needs
   Terraform 1.7 or newer.
 - the dashboards' token relay code shared by the AWS Lambda and the Azure Function
@@ -49,6 +50,8 @@ Tests the hooks don't run:
   or newer.
 - the Azure Databricks query script's read-only checks, offline, no cloud access:
   `tests/skill/test_databricks_query.sh`.
+- the Snowflake query script's query lifecycle (an interrupt cancels the running query; the
+  connection is closed), offline with a stand-in connector: `tests/skill/test_snowflake_query.sh`.
 - the dashboards' per-engine SQL (`examples/dashboards/engines.mjs`: string and timestamp literals,
   the merged-lake rewrite, header case, unchanged SQL for the existing engines) and the Snowflake
   queries' alias and GROUP BY rules, offline: `node tests/dashboards/test_engines.mjs`. Needs Node 18

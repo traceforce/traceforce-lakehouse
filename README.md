@@ -98,7 +98,7 @@ IAM resources in that account; deploy in the bucket's region.
    }
 
    module "traceforce_lakehouse" {
-     source      = "github.com/traceforce/traceforce-lakehouse//terraform/aws/athena?ref=1.10.0"
+     source      = "github.com/traceforce/traceforce-lakehouse//terraform/aws/athena?ref=1.11.0"
      logs_bucket = "acme-traceforce-logs"
      logs_prefix = "traceforce" # "" if TraceForce writes at the bucket root
 
@@ -233,7 +233,7 @@ Snowflake, `alarm_notification_email`), `create_glue_integration` (no Glue), and
    }
 
    module "traceforce_lakehouse" {
-     source      = "github.com/traceforce/traceforce-lakehouse//terraform/aws/snowflake?ref=1.10.0"
+     source      = "github.com/traceforce/traceforce-lakehouse//terraform/aws/snowflake?ref=1.11.0"
      logs_bucket = "acme-traceforce-logs"
      logs_prefix = "traceforce" # "" if TraceForce writes at the bucket root
 
@@ -379,7 +379,7 @@ APIs — in practice **project Owner**.
    }
 
    module "traceforce_lakehouse" {
-     source      = "github.com/traceforce/traceforce-lakehouse//terraform/gcp?ref=1.10.0"
+     source      = "github.com/traceforce/traceforce-lakehouse//terraform/gcp?ref=1.11.0"
      logs_bucket = "acme-traceforce-logs"
      logs_prefix = "traceforce" # "" if TraceForce writes at the bucket root
 
@@ -407,12 +407,25 @@ APIs — in practice **project Owner**.
 
 - The logs storage account's resource group (not shown in TraceForce Settings), and a globally
   unique 3-24 character lowercase name for the storage account the module creates.
-- An existing Snowflake account on Azure, in the logs storage account's region (anywhere else
-  pays cross-region egress on every load and query), with a key-pair user whose session runs as
-  `ACCOUNTADMIN`: either its default role, or `role = "ACCOUNTADMIN"` in the `snowflake`
-  provider block as the snippet below does (resource monitors, integrations and external volumes
-  need it). Deploying reads `SNOWFLAKE_PRIVATE_KEY` from the environment; the organization,
-  account and user are plain provider arguments in the snippet.
+- An existing Snowflake account, best on Azure in the logs storage account's region. Another
+  region, or a Snowflake account on AWS, works too, but every load and query then moves data
+  across regions or clouds: you pay that egress, and runs take longer. If Snowflake isn't offered
+  in your logs' Azure region, pick the nearest one it offers. The account needs a key-pair user
+  whose session runs as `ACCOUNTADMIN`: either its default role, or `role = "ACCOUNTADMIN"` in
+  the `snowflake` provider block as the snippet below does (resource monitors, integrations and
+  external volumes need it). Deploying reads `SNOWFLAKE_PRIVATE_KEY` from the environment; the
+  organization, account and user are plain provider arguments in the snippet.
+- **That user has a default warehouse**: any existing warehouse it can use. Creating the Iceberg
+  tables (and the grant that lets the failure alert read Task history) needs one in Terraform's
+  own session, before the module's warehouse exists. It's used for seconds; everything afterwards
+  runs on the module's warehouse, `traceforce_lakehouse`. Check with `DESC USER <deploy user>`
+  (`DEFAULT_WAREHOUSE`); a trial account's first admin user has `COMPUTE_WH`. To set one:
+
+  ```sql
+  ALTER USER acmedeployuser SET DEFAULT_WAREHOUSE = COMPUTE_WH;
+  ```
+
+  Or name an existing warehouse in the provider block instead (`warehouse = "COMPUTE_WH"`).
 - The Azure CLI signed in (`az login`) as an identity that can create a storage account and role
   assignments in the logs resource group — **Owner**, or **User Access Administrator** +
   **Storage Account Contributor** on that group (the module creates its own storage account
@@ -475,7 +488,7 @@ APIs — in practice **project Owner**.
    provider "snowflake" {
      organization_name = "acmeorg"        # Snowsight account selector, top-left
      account_name      = "acmeaccount"    # the account name, not the account locator
-     user              = "acmedeployuser" # the Snowflake user Terraform authenticates as
+     user              = "acmedeployuser" # the Snowflake user Terraform authenticates as; needs a default warehouse (above)
      role              = "ACCOUNTADMIN"   # the module creates a resource monitor, integrations and an external volume, which only this role can
      authenticator     = "SNOWFLAKE_JWT"  # key-pair auth; this module always uses it, not a choice
 
@@ -494,7 +507,7 @@ APIs — in practice **project Owner**.
    }
 
    module "traceforce_lakehouse" {
-     source = "github.com/traceforce/traceforce-lakehouse//terraform/azure/snowflake?ref=1.10.0"
+     source = "github.com/traceforce/traceforce-lakehouse//terraform/azure/snowflake?ref=1.11.0"
 
      # Must be globally unique across all of Azure (storage account names share one namespace
      # account-wide) and stable for the life of the deployment: changing it later destroys and
@@ -534,6 +547,11 @@ APIs — in practice **project Owner**.
    it stops on the same consent error right after you consented, don't consent again: Azure can
    take an hour or longer to create Snowflake's service principal. Wait an hour or two, then
    re-run `terraform apply`.
+
+   A different error, before the consent one: `Terraform's Snowflake session has no warehouse`
+   means the deploy user has no default warehouse (Before you start). It isn't a consent problem.
+   Set one (`ALTER USER <deploy user> SET DEFAULT_WAREHOUSE = <an existing warehouse>;`) and run
+   `terraform apply` again; it continues where it stopped.
 
 4. Grant query access. Querying should use a dedicated read-only user, not the user you
    deployed with (in practice `ACCOUNTADMIN`): handing a coding agent a key that broad is
@@ -605,6 +623,16 @@ APIs — in practice **project Owner**.
    On first sign-in, Snowflake asks the viewer to allow `Lakehouse` access with the reader role.
 
 The first load runs within the hour and covers the last few days.
+
+**Upgrading from 1.10.0 or earlier:** the module now builds its Snowflake objects with the same
+shared code as AWS (Snowflake). Bump `?ref=` and run `terraform init -upgrade`; your root
+configuration needs no other change. From 1.10.0, `terraform plan` moves the existing Snowflake
+objects to new addresses (`has moved to module.core…`) and adds three small helper resources (a
+deploy-warehouse check and two readiness markers), with nothing changed, replaced or destroyed.
+From 1.9.0 or earlier, the plan also includes 1.10.0's own change: it replaces the
+`mcp_server_instances` mirror table (a new column), which the next daily mirror run refills.
+Don't go back to 1.10.0 or earlier afterwards: those versions don't know the new addresses and
+would destroy and recreate the tables, deleting their data.
 
 </details>
 
@@ -684,7 +712,7 @@ The first load runs within the hour and covers the last few days.
    }
 
    module "traceforce_lakehouse" {
-     source = "github.com/traceforce/traceforce-lakehouse//terraform/azure/databricks?ref=1.10.0"
+     source = "github.com/traceforce/traceforce-lakehouse//terraform/azure/databricks?ref=1.11.0"
 
      # Must be globally unique across all of Azure (storage account names share one namespace
      # account-wide) and stable for the life of the deployment: changing it later destroys and
