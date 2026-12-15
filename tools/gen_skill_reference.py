@@ -409,7 +409,7 @@ EVENT_NOTES = {
     "tool_args": "Tool input, JSON text; occasionally plain text (e.g. a raw shell command). Large.",
     "tool_result": "Tool output; NULL when the agent doesn't emit it. Some agents (e.g. Claude Code) put it on the span row only, not the `tool_result` log row. Large.",
     "decision": "Permission decision as the agent recorded it (e.g. `accept`/`reject`, `approved`/`denied-interactively-by-user`); NULL when the agent records none.",
-    "sd_enforcement": "TraceForce sensitive-data policy mode in force on the prompt (`warn` or `block`), not the outcome; NULL when no policy applied.",
+    "sd_enforcement": "TraceForce sensitive-data policy mode in force on the prompt (`warn`, `block` or `redact`), not the outcome; NULL when no policy applied.",
     "containment_enforcement": "TraceForce containment policy mode in force on the tool call (`warn` or `block`), not the outcome; NULL when no policy applied.",
     "error_type": "Error class/type on error rows (e.g. `permission_denied`, `403`); NULL otherwise.",
     "model": "The model requested for the turn; selector values such as `default` or `auto` mean auto-select, not a model name.",
