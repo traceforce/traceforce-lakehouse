@@ -34,6 +34,7 @@ variables {
   logs_bucket              = "acme-logs"
   logs_prefix              = "traceforce"
   athena_workgroup         = "traceforce-lakehouse"
+  agent_events_fqn         = "\"s3tablescatalog/acme-lakehouse\".\"traceforce\".\"agent_events\""
   query_policy_json        = "{\"Version\":\"2012-10-17\",\"Statement\":[]}"
   reviewer_zip             = "main.tf" # any file: the mocked provider uploads nothing
   traceforce_api_url       = "https://api.traceforce.co"
@@ -41,8 +42,9 @@ variables {
   traceforce_client_secret = "client-secret"
 }
 
-# In a US region: S3 under the prefix only, Claude through the us. profile, its secret and logs, no KMS grant. The
-# function runs for 30 minutes at most, hourly, and is never retried.
+# In a US region: S3 under the prefix only, Claude through the us. profile, the Marketplace subscribe on Bedrock's
+# first call only, its secret and logs, no KMS grant. The function runs for 30 minutes at most, hourly, and is never
+# retried.
 run "us_region" {
   assert {
     condition = jsondecode(aws_iam_role_policy.reviewer.policy).Statement == [
@@ -52,10 +54,11 @@ run "us_region" {
         "arn:aws:bedrock:us-east-2:111122223333:inference-profile/us.anthropic.claude-*",
         "arn:aws:bedrock:*::foundation-model/anthropic.claude-*",
       ] },
+      { Sid = "ClaudeFirstUse", Effect = "Allow", Action = ["aws-marketplace:Subscribe", "aws-marketplace:Unsubscribe", "aws-marketplace:ViewSubscriptions"], Resource = "*", Condition = { StringEquals = { "aws:CalledViaLast" = "bedrock.amazonaws.com" } } },
       { Sid = "Credential", Effect = "Allow", Action = ["secretsmanager:GetSecretValue"], Resource = aws_secretsmanager_secret.credential.arn },
       { Sid = "OwnLogs", Effect = "Allow", Action = ["logs:CreateLogStream", "logs:PutLogEvents"], Resource = "arn:aws:logs:us-east-2:111122223333:log-group:/aws/lambda/traceforce-finding-reviewer:*" },
     ]
-    error_message = "The function's role must get the evidence objects under the prefix, Claude through the us. profile, its secret and its logs, and nothing else."
+    error_message = "The function's role must get the evidence objects under the prefix, Claude through the us. profile, the Marketplace subscribe through Bedrock only, its secret and its logs, and nothing else."
   }
   assert {
     condition     = aws_iam_role_policy.lakehouse.policy == var.query_policy_json
@@ -64,13 +67,15 @@ run "us_region" {
   assert {
     condition = aws_lambda_function.reviewer.environment[0].variables == tomap({
       CLOUD                            = "aws"
+      LAKE                             = "athena"
       ATHENA_WORKGROUP                 = "traceforce-lakehouse"
+      ATHENA_TABLE                     = "\"s3tablescatalog/acme-lakehouse\".\"traceforce\".\"agent_events\""
       REVIEW_BUCKET                    = "acme-logs"
       JOB_TIMEOUT_SECONDS              = "1800"
       TRACEFORCE_API_URL               = "https://api.traceforce.co"
       TRACEFORCE_CREDENTIAL_SECRET_ARN = aws_secretsmanager_secret.credential.arn
     })
-    error_message = "The function must get CLOUD=aws, the workgroup, the bucket, its timeout, the API URL and the secret's ARN, and no credential."
+    error_message = "The function must get CLOUD=aws, LAKE=athena, the workgroup, the agent_events table, the bucket, its timeout, the API URL and the secret's ARN, and no credential."
   }
   assert {
     condition     = aws_lambda_function.reviewer.timeout == 1800 && aws_lambda_function.reviewer.runtime == "provided.al2023" && aws_lambda_function.reviewer.handler == "bootstrap" && aws_lambda_function.reviewer.architectures == tolist(["x86_64"])
@@ -108,7 +113,7 @@ run "eu_region_kms" {
     error_message = "In an EU region the function must call Claude through the eu. profile."
   }
   assert {
-    condition     = jsondecode(aws_iam_role_policy.reviewer.policy).Statement[5] == { Sid = "LogsBucketKey", Effect = "Allow", Action = ["kms:Decrypt", "kms:GenerateDataKey"], Resource = var.logs_kms_key_arn }
+    condition     = [for s in jsondecode(aws_iam_role_policy.reviewer.policy).Statement : s if s.Sid == "LogsBucketKey"] == [{ Sid = "LogsBucketKey", Effect = "Allow", Action = ["kms:Decrypt", "kms:GenerateDataKey"], Resource = var.logs_kms_key_arn }]
     error_message = "With a KMS key the function must decrypt the evidence and encrypt its explanation files with it."
   }
 }
@@ -132,6 +137,15 @@ run "region_without_geography" {
     values = { region = "eu-west-2" }
   }
   expect_failures = [aws_iam_role_policy.reviewer]
+}
+
+# agent_events_fqn must be the lakehouse module's quoted "catalog"."namespace"."table".
+run "unquoted_table" {
+  command = plan
+  variables {
+    agent_events_fqn = "traceforce.agent_events"
+  }
+  expect_failures = [var.agent_events_fqn]
 }
 
 run "empty_credential" {
