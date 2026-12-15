@@ -318,12 +318,7 @@ them to show what TraceForce enforced, never to suppress a finding or incident.
   the eight-`*` run is only a threshold to skip incidental short `*` runs, so it can miss a
   matched value shorter than eight bytes. Needs redaction on (the default); with redaction off,
   prompt blocks are not observable, and blocked prompts never produce a finding row.
-- Cowork sensitive data (redact): under Redact data, the prompt is sent with its matched values
-  replaced by placeholders, and `user_prompt` is stamped `sd_enforcement = 'redact'`. The model
-  never saw those values, so count it as a prevented prompt, like a block. `enforcement_events`
-  has no redact rows, so count these from `agent_events` alone:
-  `event_name = 'user_prompt' AND sd_enforcement = 'redact'`. The `*`-run heuristic above is for
-  blocks; do not use it for redact.
+- Cowork redacted prompts: `event_name = 'user_prompt' AND sd_enforcement = 'redact'` (from `agent_events`; `enforcement_events` has no redact rows). Count them as prevented, like blocks.
 - Cursor sensitive-data blocks are not observable from Cursor's OWN telemetry (no stamp, no
   event) — only the `enforcement_events` ledger records them. The same goes for Codex, which has
   no per-agent literal here at all.
