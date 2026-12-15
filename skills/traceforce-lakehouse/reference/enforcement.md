@@ -300,7 +300,7 @@ them to show what TraceForce enforced, never to suppress a finding or incident.
 > it, and use these heuristics only where it is absent (pre-ledger activity, uncovered surfaces).
 
 `sd_enforcement` and `containment_enforcement` are the policy MODE that was configured
-(warn or block), never the outcome. Whether something was actually blocked lives in the event:
+(warn, block or redact), never the outcome. Whether something was actually blocked lives in the event:
 
 - Claude Code, `event_name = 'tool_decision'`: `decision = 'reject'` with
   `json_extract_scalar(attrs_json, '$.source') = 'hook'` is a hook denying — TraceForce's OR one the
@@ -345,6 +345,7 @@ them to show what TraceForce enforced, never to suppress a finding or incident.
   the eight-`*` run is only a threshold to skip incidental short `*` runs, so it can miss a
   matched value shorter than eight bytes. Needs redaction on (the default); with redaction off,
   prompt blocks are not observable, and blocked prompts never produce a finding row.
+- Redacted prompts: `event_name = 'user_prompt' AND sd_enforcement = 'redact'` (from `agent_events`; `enforcement_events` has no redact rows). Count them as prevented, like blocks.
 - Cursor sensitive-data blocks are not observable from Cursor's OWN telemetry (no stamp, no
   event) — only the `enforcement_events` ledger records them. The same goes for Codex, which has
   no per-agent literal here at all.

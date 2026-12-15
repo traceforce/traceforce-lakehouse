@@ -12,6 +12,7 @@ data "azurerm_client_config" "current" {}
 # (common for logs) would also delete table files, and Azure lifecycle filters cannot exclude a
 # prefix.
 resource "azurerm_storage_account" "iceberg" {
+  depends_on          = [snowflake_execute.session_warehouse] # checks.tf: fail fast, before creating anything here
   name                = var.iceberg_storage_account_name
   resource_group_name = var.logs_resource_group_name
   # Same region as the logs account: no cross-region egress, same residency.
