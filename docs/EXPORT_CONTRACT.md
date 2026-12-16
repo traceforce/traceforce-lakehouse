@@ -80,7 +80,7 @@ Decoded columns (`[]` = JSON text array):
 - `user_groups`: `user_group_source`
 - `user_group_members`, `idp_directory_users`: `state`
 - `enforcement_events`: `agent_type`, `control`, `surface`, `mode`, `action`,
-  `risky_action_subcategory`, `sensitive_data_category`
+  `risky_action_subcategory`, `sensitive_data_category`, `account_plan`
 
 `mcp_categories.resource_type` uses an explicit `ISSUE_DETAIL_MCP_RESOURCE_TYPE_` prefix, so it
 reads `public` / `internal_apps`.

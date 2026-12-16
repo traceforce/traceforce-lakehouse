@@ -78,10 +78,11 @@ file's override pairs on its own `correlation_id`), but a count is per attempt:
   which a double-fired hook does not produce.
 - An Identity Federation sign-in row (`surface = 'sign_in'`) has no session and no attempt id, and
   one sign-in takes several steps, each blocked and recorded. Rows with the same agent and device
-  are one attempt when they land within 60 seconds: the tile keeps the first row and starts a new
-  attempt with the first row more than 60 seconds after it; the SQL below starts one after any gap
-  over 60 seconds. The grouping ignores the account (`account_email`), so two different emails
-  tried within the minute count once.
+  are one attempt while each lands within 60 seconds of the previous one: the tile and the SQL below
+  both start a new attempt after any gap over 60 seconds, so retries that keep coming under a minute
+  apart stay one attempt. The tile groups before its day and person filters, so a filter picks
+  attempts by their first row. The grouping ignores the account (`account_email`), so two different
+  emails tried within the minute count once.
 - An attempt is prevented when any of its rows is (a file the user let through leaves the others
   prevented); it is pending only when every row is pending.
 
