@@ -63,7 +63,7 @@ COMMON = {
     "deleted_at": "Soft delete. NULL = live. Filter `deleted_at IS NULL` for the current inventory.",
     "device_id": "→ devices.id",
     "sandbox_id": "→ sandboxes.id; NULL when the row is about the host device itself.",
-    "customer_storage": "JSON text: a pointer into the customer's BYO storage bucket; provider is 'gcs', 's3' or 'azure_blob'. On conversations it locates the session's uploaded activity objects; on findings it locates the evidence object holding the verbatim matched value / tool input; on enforcement_events it locates the verbatim blocked prompt / tool input, or for identity_federation the account the block names (its email; never the prompt). NULL when BYO storage is unconfigured or the source object is empty. Evidence is not in the lake by design; see reference/redaction.md.",
+    "customer_storage": "JSON text: a pointer into the customer's BYO storage bucket; provider is 'gcs', 's3' or 'azure_blob'. On conversations it locates the session's uploaded activity objects; on findings it locates the evidence object holding the verbatim matched value / tool input; on enforcement_events it locates the verbatim blocked prompt / tool input. NULL when BYO storage is unconfigured or the source object is empty. Evidence is not in the lake by design; see reference/redaction.md.",
     "conversation_storage": "JSON text: a pointer into the customer's BYO storage bucket to the conversation or activity object the finding came from. Not a join key: reach the finding's events through the joins above. NULL when BYO storage is unconfigured or that object is empty.",
     "description": "Catalog description.",
     "website": "Vendor website.",
