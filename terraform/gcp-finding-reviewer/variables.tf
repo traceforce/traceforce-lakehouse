@@ -26,6 +26,19 @@ variable "bigquery_connection" {
     connection_id = string
     location      = string
   })
+
+  # The reviewer calls Gemini in the us or eu multi-region, the only Vertex AI locations that keep the lakehouse's data
+  # in its region (the reviewer's VertexLocation). Elsewhere every run fails at startup, so apply refuses. The EU
+  # regions are those in EU member states: London and Zurich are not.
+  validation {
+    condition = (
+      contains(["us", "eu"], lower(var.bigquery_connection.location)) ||
+      startswith(lower(var.bigquery_connection.location), "us-") ||
+      contains(["europe-central2", "europe-north1", "europe-north2", "europe-southwest1", "europe-west1", "europe-west3",
+      "europe-west4", "europe-west8", "europe-west9", "europe-west10", "europe-west12"], lower(var.bigquery_connection.location))
+    )
+    error_message = "The AI finding reviewer needs a lakehouse in the US or the EU: Gemini on Vertex AI has no endpoint that keeps the data in ${var.bigquery_connection.location}. Remove the finding reviewer module from main.tf."
+  }
 }
 
 # --- Rendered by the TraceForce console ---
