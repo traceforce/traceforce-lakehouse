@@ -1,16 +1,25 @@
 #!/usr/bin/env bash
-# Run one read-only SQL statement against the local (trial) lakehouse, a DuckDB database built on
-# this device from Scout's lakehouse folder, and print the result as CSV. Each run first loads what
-# is new in that folder (duckdb_sync.sh). Needs the duckdb CLI, 1.3 or newer; no sign-in.
+# Run one read-only SQL statement against the local (trial) lakehouse, the DuckDB database Scout
+# builds on this device from its lakehouse folder, through Scout's own duckdb CLI, and print the
+# result as CSV. No sign-in.
 #
 #   duckdb_query.sh "SELECT count(*) FROM agent_events"
 #   duckdb_query.sh -f query.sql
 #
+# Scout's database and CLI:
+#   macOS   /Library/Application Support/Traceforce/lakehouse/db/lakehouse.duckdb
+#           /Applications/Traceforce.app/Contents/MacOS/duckdb
+#   Windows C:\ProgramData\Traceforce\lakehouse\db\lakehouse.duckdb
+#           C:\Program Files\Traceforce\duckdb.exe
+#   Linux   /var/lib/traceforce/lakehouse/db/lakehouse.duckdb
+#           /opt/traceforce/bin/duckdb
+# TRACEFORCE_LAKEHOUSE_DB and TRACEFORCE_DUCKDB override them (tests).
+#
 # Optional: TRACEFORCE_LAKEHOUSE_MAX_ROWS rows to print (default 200; 0 = all).
-# Output: CSV on stdout, a NULL as an empty cell as the other scripts print it; what the update
-# loaded, "-- 0 rows" and any truncation note on stderr.
-# Exit 1 with DuckDB's error when the query fails; 2 refused; 3 no Scout folder on this device;
-# 4 no duckdb 1.3 or newer.
+# Output: CSV on stdout, a NULL as an empty cell as the other scripts print it; "-- 0 rows" and any
+# truncation note on stderr.
+# Exit 1 with DuckDB's error when the query fails, or when Scout is still updating the database;
+# 2 refused; 3 no local lakehouse on this device (local storage is off, or Scout hasn't built it).
 #
 # Read-only: the database opens read-only, with no access to other files, the network or
 # extensions (DuckDB won't turn that back on); in UTC, as ts is. The keyword check only fails faster.
@@ -33,22 +42,32 @@ case "$FIRST" in
   *) echo "refusing to run a non-read statement (first keyword: $FIRST)" >&2; exit 2 ;;
 esac
 
+case "$(uname -s)" in
+  Darwin) DB="/Library/Application Support/Traceforce/lakehouse/db/lakehouse.duckdb"
+          DUCKDB="/Applications/Traceforce.app/Contents/MacOS/duckdb" INIT=/dev/null ;;
+  MINGW*|MSYS*|CYGWIN*) DB="C:/ProgramData/Traceforce/lakehouse/db/lakehouse.duckdb"
+          DUCKDB="C:/Program Files/Traceforce/duckdb.exe" INIT=NUL ;;
+  *) DB="/var/lib/traceforce/lakehouse/db/lakehouse.duckdb" DUCKDB="/opt/traceforce/bin/duckdb" INIT=/dev/null ;;
+esac
+DB="${TRACEFORCE_LAKEHOUSE_DB:-$DB}"
+DUCKDB="${TRACEFORCE_DUCKDB:-$DUCKDB}"
+for f in "$DB" "$DUCKDB"; do
+  if [[ ! -f "$f" ]]; then
+    echo "no local lakehouse on this device: $f is missing (local storage is off for this org, this Scout build has no local lakehouse, or Scout hasn't built it yet)" >&2
+    exit 3
+  fi
+done
+
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
-# Load what is new. If another session has the database open, query what is already loaded.
-RC=0
-DB="$("$(dirname "${BASH_SOURCE[0]}")/duckdb_sync.sh" 2>"$TMP/sync")" || RC=$?
-if [[ $RC == 3 || $RC == 4 || -z "$DB" ]]; then cat "$TMP/sync" >&2; exit $(( RC == 0 ? 1 : RC )); fi
-if [[ $RC == 0 ]]; then cat "$TMP/sync" >&2
-else echo "-- local lakehouse not updated, querying what is loaded: $(head -n 1 "$TMP/sync")" >&2; fi
-
-# While another session loads, the database is locked: wait for it, up to a minute.
-for i in $(seq 60); do
-  if duckdb -readonly -csv -nullvalue '' "$DB" -cmd "SET TimeZone = 'UTC'; SET enable_external_access = false" \
-      -c "$SQL" >"$TMP/out" 2>"$TMP/err"; then
+# Scout holds the database alone while it loads new files: wait for it briefly.
+for i in $(seq 10); do
+  if "$DUCKDB" -readonly -init "$INIT" -csv -nullvalue '' "$DB" \
+      -cmd "SET TimeZone = 'UTC'; SET enable_external_access = false" -c "$SQL" >"$TMP/out" 2>"$TMP/err"; then
     break
   fi
-  if (( i == 60 )) || ! grep -q "Could not set lock" "$TMP/err"; then cat "$TMP/err" >&2; exit 1; fi
+  if ! grep -q "Could not set lock" "$TMP/err"; then cat "$TMP/err" >&2; exit 1; fi
+  if (( i == 10 )); then echo "Scout is updating the local lakehouse database; try again in a minute" >&2; exit 1; fi
   sleep 1
 done
 

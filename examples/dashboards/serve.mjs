@@ -17,9 +17,9 @@
 // the traceforce_lakehouse dataset is queryable; Databricks: the workspace and query warehouse are set and
 // a small query on the lakehouse succeeds; Snowflake: the connector and credentials are in place and a small
 // query on the lakehouse succeeds as the reader role, resuming the query warehouse if suspended, billed for at least
-// 60 s; DuckDB: Scout's lakehouse folder is on this device, the duckdb CLI is installed, and a small query
-// succeeds), and stops with the fix if not. If the port already has a dashboards server, it reuses that one (and
-// opens it with --open) instead of failing.
+// 60 s; DuckDB: Scout's database and duckdb CLI are on this device, and a small query succeeds), and stops
+// with the fix if not. If the port already has a dashboards server, it reuses that one (and opens it with
+// --open) instead of failing.
 //
 // Every folder here with an api.mjs is a dashboard, served at /<folder>/ and listed on the home page.
 // An api.mjs exports:
@@ -49,9 +49,8 @@
 // az login, a Databricks CLI login or a service principal's DATABRICKS_CLIENT_ID/SECRET); on Snowflake, python3
 // with snowflake-connector-python and the credentials of snowflake_query.sh (all five SNOWFLAKE_* variables,
 // or none and a connections.toml connection) for a user holding the reader role (queries run on the
-// query warehouse, named at sign-in, so no default warehouse is needed); on a trial device, the duckdb CLI,
-// 1.3 or newer (duckdb_query.sh loads what is new from Scout's folder before each query, into its database in
-// the user's cache). Nothing else is written to disk here:
+// query warehouse, named at sign-in, so no default warehouse is needed); on a trial device, nothing: duckdb_query.sh
+// reads the database Scout builds, through Scout's duckdb CLI. Nothing else is written to disk here:
 // results go straight to the page. (Athena itself keeps each result in the workgroup's S3 result location,
 // and BigQuery in its own temporary result tables, as they do for every query.) The server listens on
 // 127.0.0.1 only and runs only the SQL files in each dashboard's queries/. The pages send values, never SQL.
@@ -89,18 +88,8 @@ const MISSING_SCHEMA = /TABLE_NOT_FOUND|COLUMN_NOT_FOUND|Table .* does not exist
 const UPGRADE_MODULE = "Your lakehouse is on an older TraceForce module than these dashboards. " +
   "Update the module's ?ref= to the latest release, then run terraform init -upgrade and terraform apply.";
 
-// DuckDB queries run one at a time: duckdb_query.sh first loads what is new, which needs the database to
-// itself, so queries run side by side block each other's loads and answer from stale data.
-let duckdbTurn = Promise.resolve();
-function query(cloud, label, sql) {
-  if (cloud !== "duckdb") return runScript(cloud, label, sql);
-  const rows = duckdbTurn.then(() => runScript(cloud, label, sql));
-  duckdbTurn = rows.catch(() => {});
-  return rows;
-}
-
 // One query on one lake through its script, resolving to its rows. With several lakes, the label names the cloud.
-function runScript(cloud, label, sql) {
+function query(cloud, label, sql) {
   const tag = CLOUDS.length > 1 ? `${label} (${cloud})` : label;
   return new Promise((resolve, reject) => {
     // TRACEFORCE_LAKEHOUSE_STATEMENT_TIMEOUT: the Databricks and Snowflake scripts cancel a statement after
@@ -155,7 +144,7 @@ function helpers(dir, params) {
     }));
     return parts.flat();
   }
-  // Several queries at once; Athena and BigQuery run them in parallel, DuckDB in turn (see query).
+  // Several queries at once, in parallel.
   async function runAll(jobs) {
     const keys = Object.keys(jobs);
     const results = await Promise.all(keys.map(k => run(...jobs[k])));
@@ -362,18 +351,16 @@ async function checkSnowflake() {
   console.error(`✓ Lakehouse "${DATASET}" is queryable as role ${row.role || "unknown"}`);
 }
 
-// The local lakehouse: duckdb_query.sh exits 3 without Scout's folder on this device, 4 without the duckdb CLI.
+// The local lakehouse: duckdb_query.sh exits 3 without Scout's database or duckdb CLI on this device.
 async function checkDuckdb() {
   if (Number(process.versions.node.split(".")[0]) < 18) fail(`Node ${process.versions.node} is too old`, "Install Node 18 or later.");
 
   const probe = await new Promise(resolve => execFile(join(SCRIPTS, "duckdb_query.sh"), ["SELECT count(*) AS n FROM agent_events"],
     { timeout: 300_000 }, (err, stdout, stderr) => resolve({ code: err ? err.code : 0, stdout, stderr: (stderr || err?.message || "").trim() })));
   if (probe.code === 3)
-    fail("This device has no local lakehouse", "Scout keeps one on a trial device. For a cloud lakehouse, use --cloud aws, gcp, databricks or snowflake.");
-  if (probe.code === 4)
-    fail("The duckdb CLI, 1.3 or newer, isn't installed", "Install it: brew install duckdb (macOS), winget install DuckDB.cli (Windows) or curl https://install.duckdb.org | sh (Linux).");
+    fail("This device has no local lakehouse", `${ENGINES.duckdb.errorLine(scriptMessages(probe.stderr)) || probe.stderr} Scout builds it on a trial device; for a cloud lakehouse, use --cloud aws, gcp, databricks or snowflake.`);
   if (probe.code) fail("The local lakehouse couldn't be queried", ENGINES.duckdb.errorLine(scriptMessages(probe.stderr)) || probe.stderr);
-  console.error(`✓ Local lakehouse is queryable (${parseCsv(probe.stdout)[0]?.n ?? 0} events loaded)`);
+  console.error(`✓ Local lakehouse is queryable (${parseCsv(probe.stdout)[0]?.n ?? 0} events)`);
 }
 
 // ---------- browser ----------
