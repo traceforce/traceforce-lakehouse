@@ -77,12 +77,12 @@ file's override pairs on its own `correlation_id`), but a count is per attempt:
   They differ only for a run of copies each under 3 seconds apart that lasts longer than 3 seconds,
   which a double-fired hook does not produce.
 - An Identity Federation sign-in row (`surface = 'sign_in'`) has no session and no attempt id, and
-  one sign-in takes several steps, each blocked and recorded. Rows with the same agent and device
-  are one attempt while each lands within 60 seconds of the previous one: the tile and the SQL below
-  both start a new attempt after any gap over 60 seconds, so retries that keep coming under a minute
-  apart stay one attempt. The tile groups before its day and person filters, and the SQL reads
-  sign-ins from before its period, so both pick attempts by their first row. The grouping ignores
-  the account (`account_email`), so two different emails tried within the minute count once.
+  one sign-in takes several steps, each blocked and recorded. Rows with the same agent, device and
+  account (`account_email`) are one attempt while each lands within 60 seconds of the previous one:
+  the tile and the SQL below both start a new attempt after any gap over 60 seconds, so retries that
+  keep coming under a minute apart stay one attempt. Each email tried is its own attempt, so the
+  count matches the rows Policy Enforcement Tracking lists. The tile groups before its day and person
+  filters, and the SQL reads sign-ins from before its period, so both pick attempts by their first row.
 - An attempt is prevented when any of its rows is (a file the user let through leaves the others
   prevented); it is pending only when every row is pending.
 
@@ -198,11 +198,11 @@ l4 AS (SELECT node, MIN(lbl) AS lbl FROM (SELECT node, lbl FROM l3 UNION ALL
          SELECT e.b AS node, l.lbl FROM edges e JOIN l3 l ON l.node = e.a) t GROUP BY node),
 -- Rows with no id at all (Cursor file-read / MCP callbacks, Copilot prompts): copies of one hook
 -- fire land within 3 seconds, so cluster them on the tile's id-less identity and time. Identity
--- Federation sign-ins (no session) cluster per agent and device within 60 seconds instead.
+-- Federation sign-ins (no session) cluster per agent, device and account within 60 seconds instead.
 idless AS (
   SELECT final, before_period, detected_at, surface = 'sign_in' AS sign_in,
          CASE WHEN surface = 'sign_in'
-              THEN concat('s|', org_id, '|', agent_type, '|', COALESCE(device_id, ''))
+              THEN concat('s|', org_id, '|', agent_type, '|', COALESCE(device_id, ''), '|', COALESCE(account_email, ''))
               ELSE concat('t|', org_id, '|', agent_type, '|', COALESCE(device_id, ''), '|', conversation_external_id, '|',
                 CASE control WHEN 'sensitive_data' THEN 'sensitive_data'
                              WHEN 'identity_federation' THEN 'identity_federation' ELSE 'risky_action' END, '|',
