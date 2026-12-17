@@ -80,9 +80,9 @@ file's override pairs on its own `correlation_id`), but a count is per attempt:
   one sign-in takes several steps, each blocked and recorded. Rows with the same agent and device
   are one attempt while each lands within 60 seconds of the previous one: the tile and the SQL below
   both start a new attempt after any gap over 60 seconds, so retries that keep coming under a minute
-  apart stay one attempt. The tile groups before its day and person filters, so a filter picks
-  attempts by their first row. The grouping ignores the account (`account_email`), so two different
-  emails tried within the minute count once.
+  apart stay one attempt. The tile groups before its day and person filters, and the SQL reads
+  sign-ins from before its period, so both pick attempts by their first row. The grouping ignores
+  the account (`account_email`), so two different emails tried within the minute count once.
 - An attempt is prevented when any of its rows is (a file the user let through leaves the others
   prevented); it is pending only when every row is pending.
 
@@ -90,12 +90,14 @@ The recipe (Athena/Trino; translate as the engine sections of SKILL.md say), for
 
 ```sql
 WITH ev AS (
-  -- The period you are asking about (bound on detected_at, the enforcement time).
+  -- The period you are asking about (bound on detected_at, the enforcement time). Sign-ins are also
+  -- read from before it: an attempt that began before the period is not counted in it (below).
   SELECT *,
          CASE WHEN surface IN ('prompt', 'prompt_file') THEN message_external_id ELSE tool_use_id END AS attempt_id,
-         NULLIF(correlation_id, '') AS corr
+         NULLIF(correlation_id, '') AS corr,
+         CASE WHEN detected_at < current_timestamp - INTERVAL '30' DAY THEN 1 ELSE 0 END AS before_period
   FROM enforcement_events
-  WHERE detected_at >= current_timestamp - INTERVAL '30' DAY
+  WHERE (detected_at >= current_timestamp - INTERVAL '30' DAY OR surface = 'sign_in')
 ),
 -- A deny_once the user re-submitted past: its allowed_after_warn shares the correlation_id
 -- (searched over the whole ledger: an override can land just after the period).
@@ -198,7 +200,7 @@ l4 AS (SELECT node, MIN(lbl) AS lbl FROM (SELECT node, lbl FROM l3 UNION ALL
 -- fire land within 3 seconds, so cluster them on the tile's id-less identity and time. Identity
 -- Federation sign-ins (no session) cluster per agent and device within 60 seconds instead.
 idless AS (
-  SELECT final, detected_at, surface = 'sign_in' AS sign_in,
+  SELECT final, before_period, detected_at, surface = 'sign_in' AS sign_in,
          CASE WHEN surface = 'sign_in'
               THEN concat('s|', org_id, '|', agent_type, '|', COALESCE(device_id, ''))
               ELSE concat('t|', org_id, '|', agent_type, '|', COALESCE(device_id, ''), '|', conversation_external_id, '|',
@@ -212,24 +214,25 @@ idless AS (
   FROM keyed WHERE own_key IS NULL AND corr_key IS NULL
 ),
 islands AS (
-  SELECT final, grp,
+  SELECT final, before_period, grp,
          SUM(CASE WHEN prev IS NULL
                     OR detected_at > prev + (CASE WHEN sign_in THEN INTERVAL '60' SECOND ELSE INTERVAL '3' SECOND END)
                   THEN 1 ELSE 0 END)
            OVER (PARTITION BY grp ORDER BY detected_at ROWS UNBOUNDED PRECEDING) AS n
-  FROM (SELECT final, grp, sign_in, detected_at,
+  FROM (SELECT final, before_period, grp, sign_in, detected_at,
                LAG(detected_at) OVER (PARTITION BY grp ORDER BY detected_at) AS prev
         FROM idless) t
 ),
 attempts AS (
-  SELECT l.lbl AS attempt, k.final FROM keyed k JOIN l4 l ON l.node = COALESCE(k.own_key, k.corr_key)
+  SELECT l.lbl AS attempt, k.final, k.before_period FROM keyed k JOIN l4 l ON l.node = COALESCE(k.own_key, k.corr_key)
   UNION ALL
-  SELECT concat(grp, '|', CAST(n AS VARCHAR)) AS attempt, final FROM islands
+  SELECT concat(grp, '|', CAST(n AS VARCHAR)) AS attempt, final, before_period FROM islands
 )
--- An attempt is prevented when any of its rows is final; pending only when none is.
+-- An attempt is prevented when any of its rows is final; pending only when none is. A sign-in attempt
+-- with a row from before the period began there, so it is that period's (as the tile counts it).
 SELECT SUM(CASE WHEN f = 1 THEN 1 ELSE 0 END) AS prevented_attempts,
        SUM(CASE WHEN f = 0 THEN 1 ELSE 0 END) AS pending_attempts
-FROM (SELECT attempt, MAX(final) AS f FROM attempts GROUP BY attempt) per_attempt
+FROM (SELECT attempt, MAX(final) AS f FROM attempts GROUP BY attempt HAVING MAX(before_period) = 0) per_attempt
 ```
 
 It covers
