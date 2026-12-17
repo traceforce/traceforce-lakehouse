@@ -23,8 +23,8 @@ Consumer: the lakehouse module's daily MERGE/DELETE — the `export_<table>` Glu
   elsewhere. A consumer's read window must stay within 8 days of `dt`.
 - Permissions: the job runs under the TraceForce role the customer's Storage Provider grant
   already trusts. It calls PutObject only on a new key, so it never overwrites, and List + Delete
-  on its own `exports/` prefix for retention. Without List or Delete it keeps the files and logs
-  a warning.
+  on its own `exports/` prefix for retention. Without List or Delete the files stay (TraceForce
+  logs a warning on its side); delete them yourself or grant Delete.
 - One file per table per run (gzip, JSON Lines, UTF-8). An empty table still writes a
   zero-line file, but no engine reads rows from it, so the newest non-empty file stays the
   effective snapshot: a table that genuinely drops to zero rows keeps its stale mirror rows
