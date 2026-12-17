@@ -10,9 +10,8 @@
 # Flow: a TraceForce job (TraceForce's export job) writes one full
 # snapshot per table per day as gzipped JSON Lines to
 #   ${exports_root}<table>/dt=YYYY-MM-DD/<HHMMSS>.jsonl.gz
-# under the same TraceForce role your Storage Provider grant already trusts; the job writes
-# only new keys (never overwrites) and deletes its own files whose dt is more than 8 days
-# old (best-effort), outside the MERGE's 7-day read window. The daily "exports" run of the state machine MERGEs the newest
+# under the same TraceForce role your Storage Provider grant already trusts; the job only
+# creates new keys, it never overwrites. The daily "exports" run of the state machine MERGEs the newest
 # snapshot into the Iceberg table and deletes rows that vanished from it, so the Iceberg
 # table always equals the last snapshot.
 #

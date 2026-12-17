@@ -775,8 +775,7 @@ Iceberg in Azure (Blob Storage)**, or **Databricks over Iceberg in Azure (ADLS G
 lakehouse is set up on one of them.
 
 The daily metadata snapshots (findings, catalogs, and more) are written into your bucket or
-container by TraceForce's storage role, under the grant you already gave it. It deletes its own
-snapshot files after 8 days (see `docs/EXPORT_CONTRACT.md`).
+container by TraceForce's storage role, under the grant you already gave it.
 
 Query results never leave your cloud. They go to a bucket the module owns on AWS (Athena), and
 to Snowflake-, BigQuery- or Databricks-managed result storage on the other engines. TraceForce

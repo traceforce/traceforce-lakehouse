@@ -17,14 +17,10 @@ Consumer: the lakehouse module's daily MERGE/DELETE — the `export_<table>` Glu
   row within the last 7 days of `dt` (see the empty-file note below), so the newest file wins and
   nothing is ever overwritten. Failures are not
   retried automatically; the next daily run supersedes them.
-- Retention: after each successful write of a table's snapshot, the job deletes that table's
-  files whose `dt` is more than 8 days before the run's UTC date, best-effort and at most 25 per
-  table per run. Export files are a transport, not a history: to keep older snapshots, copy them
-  elsewhere. A consumer's read window must stay within 8 days of `dt`.
+- Files with a `dt` more than 8 days before the run's UTC date are deleted, so no consumer may
+  read further back than that.
 - Permissions: the job runs under the TraceForce role the customer's Storage Provider grant
-  already trusts. It calls PutObject only on a new key, so it never overwrites, and List + Delete
-  on its own `exports/` prefix for retention. Without List or Delete the files stay (TraceForce
-  logs a warning on its side); delete them yourself or grant List and Delete.
+  already trusts and writes only new keys; it never overwrites.
 - One file per table per run (gzip, JSON Lines, UTF-8). An empty table still writes a
   zero-line file, but no engine reads rows from it, so the newest non-empty file stays the
   effective snapshot: a table that genuinely drops to zero rows keeps its stale mirror rows
