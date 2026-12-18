@@ -27,6 +27,8 @@ locals {
   reviewer_timeout_seconds = 1800
   prefix_slash             = var.logs_prefix == "" ? "" : "${var.logs_prefix}/"
   bucket_arn               = "arn:${local.partition}:s3:::${var.logs_bucket}"
+  # The geography's Claude inference profiles in this region (null where there is none: the plan stops).
+  claude_profile_arn = local.bedrock_geo == null ? null : "arn:${local.partition}:bedrock:${local.region}:${local.account_id}:inference-profile/${local.bedrock_geo}.anthropic.claude-*"
 }
 
 # The org's API client, as one secret (client ID and secret), like the collectors. A Lambda environment can't
@@ -94,12 +96,22 @@ resource "aws_iam_role_policy" "reviewer" {
         Resource  = local.bucket_arn
         Condition = { StringLike = { "s3:prefix" = ["${local.prefix_slash}*"] } }
       },
-      # Claude through the geography's inference profile, which may route to any region of the geography.
+      # Claude only through the geography's inference profile. The profile may route a call to any region of the
+      # geography, so the models are allowed in every region, but only on a call through that profile. A direct call
+      # to a model in another region is denied. The profile itself is checked without the key, so it has its own
+      # statement.
       {
-        Sid      = "Claude"
+        Sid      = "ClaudeProfile"
         Effect   = "Allow"
         Action   = ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"]
-        Resource = ["arn:${local.partition}:bedrock:${local.region}:${local.account_id}:inference-profile/${local.bedrock_geo}.anthropic.claude-*", "arn:${local.partition}:bedrock:*::foundation-model/anthropic.claude-*"]
+        Resource = local.claude_profile_arn
+      },
+      {
+        Sid       = "ClaudeThroughProfile"
+        Effect    = "Allow"
+        Action    = ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"]
+        Resource  = "arn:${local.partition}:bedrock:*::foundation-model/anthropic.claude-*"
+        Condition = { ArnLike = { "bedrock:InferenceProfileArn" = local.claude_profile_arn } }
       },
       # The first Claude call in an account subscribes it to the model in AWS Marketplace, so no one enables it by hand.
       # Only Bedrock can use these, on that call.

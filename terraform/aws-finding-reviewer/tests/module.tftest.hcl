@@ -42,23 +42,21 @@ variables {
   traceforce_client_secret = "client-secret"
 }
 
-# In a US region: S3 under the prefix only, Claude through the us. profile, the Marketplace subscribe on Bedrock's
-# first call only, its secret and logs, no KMS grant. The function runs for 30 minutes at most, hourly, and is never
+# In a US region: S3 under the prefix only, Claude only through the us. profile (no direct model call), the
+# Marketplace subscribe on Bedrock's first call only, its secret and logs, no KMS grant. The function runs for 30 minutes at most, hourly, and is never
 # retried.
 run "us_region" {
   assert {
     condition = jsondecode(aws_iam_role_policy.reviewer.policy).Statement == [
       { Sid = "EvidenceAndExplanations", Effect = "Allow", Action = ["s3:GetObject", "s3:PutObject"], Resource = "arn:aws:s3:::acme-logs/traceforce/*" },
       { Sid = "EvidencePrefix", Effect = "Allow", Action = ["s3:ListBucket"], Resource = "arn:aws:s3:::acme-logs", Condition = { StringLike = { "s3:prefix" = ["traceforce/*"] } } },
-      { Sid = "Claude", Effect = "Allow", Action = ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"], Resource = [
-        "arn:aws:bedrock:us-east-2:111122223333:inference-profile/us.anthropic.claude-*",
-        "arn:aws:bedrock:*::foundation-model/anthropic.claude-*",
-      ] },
+      { Sid = "ClaudeProfile", Effect = "Allow", Action = ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"], Resource = "arn:aws:bedrock:us-east-2:111122223333:inference-profile/us.anthropic.claude-*" },
+      { Sid = "ClaudeThroughProfile", Effect = "Allow", Action = ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"], Resource = "arn:aws:bedrock:*::foundation-model/anthropic.claude-*", Condition = { ArnLike = { "bedrock:InferenceProfileArn" = "arn:aws:bedrock:us-east-2:111122223333:inference-profile/us.anthropic.claude-*" } } },
       { Sid = "ClaudeFirstUse", Effect = "Allow", Action = ["aws-marketplace:Subscribe", "aws-marketplace:Unsubscribe", "aws-marketplace:ViewSubscriptions"], Resource = "*", Condition = { StringEquals = { "aws:CalledViaLast" = "bedrock.amazonaws.com" } } },
       { Sid = "Credential", Effect = "Allow", Action = ["secretsmanager:GetSecretValue"], Resource = aws_secretsmanager_secret.credential.arn },
       { Sid = "OwnLogs", Effect = "Allow", Action = ["logs:CreateLogStream", "logs:PutLogEvents"], Resource = "arn:aws:logs:us-east-2:111122223333:log-group:/aws/lambda/traceforce-finding-reviewer:*" },
     ]
-    error_message = "The function's role must get the evidence objects under the prefix, Claude through the us. profile, the Marketplace subscribe through Bedrock only, its secret and its logs, and nothing else."
+    error_message = "The function's role must get the evidence objects under the prefix, Claude only through the us. profile, the Marketplace subscribe through Bedrock only, its secret and its logs, and nothing else."
   }
   assert {
     condition     = aws_iam_role_policy.lakehouse.policy == var.query_policy_json
@@ -109,8 +107,11 @@ run "eu_region_kms" {
     values = { region = "eu-west-1" }
   }
   assert {
-    condition     = contains(jsondecode(aws_iam_role_policy.reviewer.policy).Statement[2].Resource, "arn:aws:bedrock:eu-west-1:111122223333:inference-profile/eu.anthropic.claude-*")
-    error_message = "In an EU region the function must call Claude through the eu. profile."
+    condition = [for s in jsondecode(aws_iam_role_policy.reviewer.policy).Statement : [s.Resource, try(s.Condition.ArnLike["bedrock:InferenceProfileArn"], null)] if startswith(s.Sid, "Claude") && s.Sid != "ClaudeFirstUse"] == [
+      ["arn:aws:bedrock:eu-west-1:111122223333:inference-profile/eu.anthropic.claude-*", null],
+      ["arn:aws:bedrock:*::foundation-model/anthropic.claude-*", "arn:aws:bedrock:eu-west-1:111122223333:inference-profile/eu.anthropic.claude-*"],
+    ]
+    error_message = "In an EU region the function must call Claude only through the eu. profile."
   }
   assert {
     condition     = [for s in jsondecode(aws_iam_role_policy.reviewer.policy).Statement : s if s.Sid == "LogsBucketKey"] == [{ Sid = "LogsBucketKey", Effect = "Allow", Action = ["kms:Decrypt", "kms:GenerateDataKey"], Resource = var.logs_kms_key_arn }]
