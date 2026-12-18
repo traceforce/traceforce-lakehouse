@@ -67,6 +67,8 @@ check "a NULL is an empty cell" 0 $'a,b\n,x' "" -- "SELECT NULL AS a, 'x' AS b"
 check "an empty result says so" 0 "n" "-- 0 rows" -- "SELECT 1 AS n WHERE false"
 TRACEFORCE_LAKEHOUSE_MAX_ROWS=2 check "the row cap" 0 $'i\n0\n1' "showing 2 of 5" -- "SELECT range AS i FROM range(5)"
 [[ "$(cat "$W/out")" == $'i\n0\n1' ]] || { echo "FAIL  the row cap printed: $(cat "$W/out")"; fails=$((fails + 1)); }
+TRACEFORCE_LAKEHOUSE_MAX_ROWS=1 check "the cap counts rows, not lines" 0 $'p\n"a\nb"' "showing 1 of 2" -- "SELECT p FROM (VALUES ('a' || chr(10) || 'b'), ('c')) t(p)"
+[[ "$(cat "$W/out")" != *c* ]] || { echo "FAIL  a capped row leaked: $(cat "$W/out")"; fails=$((fails + 1)); }
 
 sleep 3 | duckdb -readonly "$DB" & # another reader
 sleep 0.5

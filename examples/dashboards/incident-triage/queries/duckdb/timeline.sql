@@ -65,5 +65,6 @@ flags AS (
 )
 SELECT strftime(ts, '%Y-%m-%d %H:%M:%S.%f') AS ts, kind, tool, tool_call_id, text, decision, decision_source, error_type, message_id
 FROM (SELECT * FROM prompts UNION ALL SELECT * FROM calls UNION ALL SELECT * FROM flags)
-ORDER BY 1
+-- ALL: rows sharing a ts keep one order, so the 500 cut is the same every run.
+ORDER BY ALL
 LIMIT 500

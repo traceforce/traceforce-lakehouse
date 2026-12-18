@@ -29,5 +29,5 @@ SELECT
 FROM e
 GROUP BY agent, person, session_id
 HAVING min(ts) >= {{since}}
-ORDER BY min(ts) DESC
+ORDER BY min(ts) DESC, session_id, agent, person
 LIMIT 30
