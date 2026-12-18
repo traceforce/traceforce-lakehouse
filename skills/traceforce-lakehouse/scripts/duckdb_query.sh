@@ -52,15 +52,12 @@ for i in $(seq 60); do
   sleep 1
 done
 
-TOTAL=$(( $(wc -l < "$TMP/out") - 1 ))
+# Count and cut by CSV record, not line: a line ends a record only when its quotes so far are balanced.
+awk -v max="$MAX_ROWS" -v rows="$TMP/rows" 'max == 0 || rec <= max { print } { q += gsub(/"/, "&"); if (q % 2 == 0) rec++ }
+  END { print rec - 1 > rows }' "$TMP/out"
+TOTAL="$(cat "$TMP/rows")"
 if (( TOTAL <= 0 )); then
-  cat "$TMP/out"
   echo "-- 0 rows" >&2
-elif [[ "$MAX_ROWS" == "0" ]]; then
-  cat "$TMP/out"
-else
-  head -n "$((MAX_ROWS + 1))" "$TMP/out"
-  if (( TOTAL > MAX_ROWS )); then
-    echo "-- showing $MAX_ROWS of $TOTAL result lines; set TRACEFORCE_LAKEHOUSE_MAX_ROWS=0 for all (lines, not rows: quoted content can span lines)" >&2
-  fi
+elif [[ "$MAX_ROWS" != "0" ]] && (( TOTAL > MAX_ROWS )); then
+  echo "-- showing $MAX_ROWS of $TOTAL rows; set TRACEFORCE_LAKEHOUSE_MAX_ROWS=0 for all" >&2
 fi
