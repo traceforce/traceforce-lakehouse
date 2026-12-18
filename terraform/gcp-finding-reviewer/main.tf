@@ -1,8 +1,7 @@
-# AI finding reviewer (traceforce-scout cloud/finding-reviewer): a Cloud Run job that runs hourly. It claims
-# findings from TraceForce, reads their session from the lakehouse's agent_events and their evidence from the logs
-# bucket, asks Gemini on Vertex AI in this project (in the lakehouse's US or EU multi-region), writes an explanation
-# file next to the evidence and reports a verdict. Limits (conversations per claim, daily calls) are TraceForce
-# settings, not inputs here.
+# TraceForce finding reviewer: a Cloud Run job that runs hourly. It claims findings from TraceForce, reads their
+# session from the lakehouse's agent_events and their evidence from the logs bucket, asks Gemini on Vertex AI in this
+# project (in the lakehouse's US or EU multi-region), writes an explanation file next to the evidence and reports a
+# verdict. Limits (conversations per claim, daily calls) are TraceForce settings, not inputs here.
 
 data "google_project" "this" {}
 
