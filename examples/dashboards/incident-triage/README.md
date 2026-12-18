@@ -31,6 +31,8 @@ sample data and labels it as such.
   them). Commands are cut at 2,000 characters.
 - **Findings per day** by kind, **top finding types**, **users** (click to filter), and
   **blocked by TraceForce**: denied attempts, which never become findings.
+- **AI-dismissed findings are left out**, as the console does by default: a finding whose
+  `review_verdict` is 'false_positive' or 'benign_positive' is in no count, incident or chart.
 
 ## Severity
 
@@ -40,8 +42,9 @@ badge); a finding with no issue type ranks low. An incident takes its most sever
 
 ## Caveats
 
-- **Needs lakehouse module 1.7.3 or later** for `issue_types`, the findings' `issue_detail` and custom type names (`org_sensitive_data_custom_types`). On an
-  older module the page can't load from the lake until you re-apply Terraform.
+- **Needs lakehouse module 1.12.0 or later** for the findings' `review_verdict` (1.7.3 for `issue_types`, the findings'
+  `issue_detail` and custom type names). On an older module the page can't load from the lake until you re-apply
+  Terraform.
 - **The matched sensitive value is never in the lake.** Open the finding in the TraceForce console for
   its evidence.
 - **Agent:** on lakehouses whose `agent_accounts.agent_type` is empty (older deployments), the agent
@@ -58,7 +61,7 @@ badge); a finding with no issue type ranks low. An incident takes its most sever
 
 | file | grain | feeds |
 |---|---|---|
-| `findings.sql` | one row per finding (all three kinds), last 90 days | totals, incidents, charts |
+| `findings.sql` | one row per finding (all three kinds) the AI review did not dismiss, last 90 days | totals, incidents, charts |
 | `blocks.sql` | one row per blocked action, last 90 days | blocks |
 | `timeline.sql` | prompts, tool calls and flagged replies in one session and time window | an incident |
 | `freshness.sql` | one row | the header |
