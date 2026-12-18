@@ -1,17 +1,21 @@
 #!/usr/bin/env node
-// Live: the dashboards' Snowflake queries return the same rows as the Athena originals on a small fixture
-// holding the cases a test lake rarely has (it may have no findings or blocks at all). Each query runs on both
-// engines with the fixture as CTEs that shadow the real tables. Timestamps are offsets from the current date,
-// to the millisecond, so the 90- and 91-day windows fall the same way on both. Timestamp strings must match
-// exactly, because api.mjs sorts some of them as strings. Athena is the reference, with arbitrary() replaced by
-// min() as the Snowflake versions use. Nothing is written to either lake.
+// Live: the dashboards' Snowflake queries (or, with --duckdb, the local lakehouse's DuckDB ones) return the same
+// rows as the Athena originals on a small fixture holding the cases a test lake rarely has (it may have no
+// findings or blocks at all). Each query runs on both engines with the fixture as CTEs that shadow the real
+// tables. Timestamps are offsets from the current date, to the millisecond, so the 90- and 91-day windows fall
+// the same way on both. Timestamp strings must match exactly, because api.mjs sorts some of them as strings.
+// Athena is the reference, with arbitrary() replaced by min() as the other versions use. Nothing is written to
+// either lake.
 //
 //   node tests/dashboards/compare_on_fixture.mjs [prefix]   # e.g. incident-triage, or usage-and-spend/sessions
+//   node tests/dashboards/compare_on_fixture.mjs --duckdb [prefix]   # DuckDB, on an empty local lakehouse
 //
-// Needs Node 18 or later, snowflake_query.sh's credentials for a user holding the reader role, and
-// athena_query.sh's AWS credentials and region (any Athena lakehouse: only its workgroup is used).
+// Needs Node 18 or later, snowflake_query.sh's credentials for a user holding the reader role (or, with
+// --duckdb, the duckdb CLI), and athena_query.sh's AWS credentials and region (any Athena lakehouse: only
+// its workgroup is used).
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -19,6 +23,11 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const DASH = join(ROOT, "examples", "dashboards");
 const SCRIPTS = join(ROOT, "skills", "traceforce-lakehouse", "scripts");
 const { ENGINES, buildSql, parseCsv } = await import(join(DASH, "engines.mjs"));
+const OTHER = process.argv.includes("--duckdb") ? "duckdb" : "snowflake", NAME = { duckdb: "DuckDB", snowflake: "Snowflake" }[OTHER];
+const PREFIX = process.argv.slice(2).find(a => !a.startsWith("--")) || "";
+// DuckDB runs on an empty local lakehouse, which the fixture's CTEs shadow.
+const LOCAL = OTHER === "duckdb" ? mkdtempSync(join(tmpdir(), "local-lakehouse-")) : null;
+if (LOCAL) { mkdirSync(join(LOCAL, "lake")); process.on("exit", () => rmSync(LOCAL, { recursive: true, force: true })); }
 const PARAMS = Object.fromEntries(await Promise.all(["usage-and-spend", "incident-triage"]
   .map(async d => [d, (await import(join(DASH, d, "api.mjs"))).params])));
 
@@ -35,7 +44,7 @@ const asstMsg = (...c) => JSON.stringify([{ role: "assistant", parts: c.map(part
 // copies and 1,000,000 bytes, so it joins two 550 KB halves.
 const half = "array_join(repeat(array_join(repeat('x', 1000), ''), 550), '')";
 const big = wrap => ({ snowflake: `'${wrap[0]}' || REPEAT('x', 1100000) || '${wrap[1]}'`,
-  aws: `'${wrap[0]}' || ${half} || ${half} || '${wrap[1]}'` });
+  aws: `'${wrap[0]}' || ${half} || ${half} || '${wrap[1]}'`, duckdb: `'${wrap[0]}' || repeat('x', 1100000) || '${wrap[1]}'` });
 const PROMPT_CASES = [
   userMsg("hello"),
   `[{"role":"user","parts":[{"content":"first"}]},{"role":"assistant","parts":[{"content":"x"}]},{"role":"user","parts":[{"content":"second"}]}]`,
@@ -50,7 +59,8 @@ const PROMPT_CASES = [
   `[{"role":"user","parts":[{"content":"a${BS}ud83d${BS}ud83d${BS}ude00 b"}]}]`, `[{"role":"user","parts":[{"content":"${BS}ude00${BS}ud83d"}]}]`,
   `[{"role":"user","parts":[{"content":"x${BS}uD83D"}]}]`, `[{"role":"user","parts":[{"content":"a${BS}${BS}${BS}ud83d b"}]}]`,
   `[{"role":"user","parts":[{"content":"a${BS}${BS}${BS}${BS}ud83d b"}]}]`, `[{"role":"us${BS}ud83der","parts":[{"content":"x"}]}]`,
-  `[{"role":"user","parts":[{"content":"first","content":"last"}]}]`, `[{"role":"assistant","role":"user","parts":[{"content":"x"}]}]`,
+  // A repeated key: Trino reads the last, DuckDB the first. Agents' JSON has none, so --duckdb leaves these out.
+  ...(OTHER === "duckdb" ? [] : [`[{"role":"user","parts":[{"content":"first","content":"last"}]}]`, `[{"role":"assistant","role":"user","parts":[{"content":"x"}]}]`]),
   userMsg('line1\nline2 "q" \\ 中文 עברית'), `[{"role":"user","parts":[{"content":"x"}]}] junk`,
   `[{"role":"user","parts":[{"content":"a\u0001b"}]}]`, `[{"role":"user","parts":[{"content":"a\u0004b"}]}]`,
   `[{"role":"user","parts":[{"content":"x"}]}\u000b]`,
@@ -241,6 +251,11 @@ const DIALECT = {
     lit: (v, t) => v === null ? "NULL" : t === "t" ? `date_add('millisecond', ${ms(v)}, date_add('second', ${Math.floor(v)}, CAST(current_date AS timestamp(6))))` : t === "s" ? (typeof v === "object" ? v.aws : ENGINES.aws.quote(v)) : String(v),
     cast: { s: "varchar", i: "bigint", f: "double", t: "timestamp(6)" },
   },
+  duckdb: {
+    id: n => n,
+    lit: (v, t) => v === null ? "NULL" : t === "t" ? `CAST(current_date AS TIMESTAMP) + to_milliseconds(${Math.round(v * 1000)})` : t === "s" ? (typeof v === "object" ? v.duckdb : ENGINES.duckdb.quote(v)) : String(v),
+    cast: { s: "VARCHAR", i: "BIGINT", f: "DOUBLE", t: "TIMESTAMP" },
+  },
 };
 // The first row's casts set each column's name and type; later rows are bare values, which UNION ALL converts
 // to those types. That keeps each query's SQL well under Linux's 128 KiB argument limit (see run).
@@ -275,7 +290,7 @@ function withFixture(cloud, sql) {
 function run(cloud, dash, name, values) {
   const e = ENGINES[cloud];
   let text = readFileSync(join(DASH, dash, e.queries, `${name}.sql`), "utf8");
-  // Athena's arbitrary() returns any non-null value (a session on several devices: any of them), the Snowflake
+  // Athena's arbitrary() returns any non-null value (a session on several devices: any of them), the other
   // versions MIN. With min() on both, a NULL or a different value still differs.
   if (cloud === "aws") text = text.replace(/\barbitrary\(/g, "min(");
   const sql = withFixture(cloud, buildSql(e, text, PARAMS[dash], values, [], name));
@@ -283,7 +298,8 @@ function run(cloud, dash, name, values) {
   // 131,071 bytes of text (macOS has no per-argument limit).
   if (Buffer.byteLength(sql) >= 128 * 1024) throw new Error(`${cloud} ${name}: ${Buffer.byteLength(sql)} bytes of SQL, at or over Linux's 128 KiB argument limit; shrink the fixture`);
   const out = execFileSync(join(SCRIPTS, e.script), [sql],
-    { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, TRACEFORCE_LAKEHOUSE_MAX_ROWS: "0" },
+    { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, TRACEFORCE_LAKEHOUSE_MAX_ROWS: "0",
+      ...(LOCAL && { TRACEFORCE_LAKEHOUSE_DIR: join(LOCAL, "lake"), TRACEFORCE_LAKEHOUSE_CACHE: join(LOCAL, "cache") }) },
       maxBuffer: 1 << 30 }); // every row, so past execFileSync's 1 MiB default
   return parseCsv(out, { lowerHeader: e.lowerHeader, warn: () => {} });
 }
@@ -295,7 +311,7 @@ const U = "usage-and-spend", I = "incident-triage";
 // The message cases. A later since for m1 and a narrow timeline window come from Athena's rows: the window runs
 // from the stored-twice prompt to the anonymous span, so the rows 1000 s before and after drop out.
 function messageCases() {
-  if (![`${U}/prompts`, `${I}/timeline`].some(c => c.startsWith(process.argv[2] || ""))) return [];
+  if (![`${U}/prompts`, `${I}/timeline`].some(c => c.startsWith(PREFIX))) return [];
   const all = { since: "2000-01-01 00:00:00", until: "2100-01-01 00:00:00" }, al = "alice@example.com";
   const m1 = run("aws", U, "prompts", { agent: "claude_code", person: al, session_id: "m1", since: all.since });
   const t1 = run("aws", I, "timeline", { session_id: "t1", person: "", ...all });
@@ -320,8 +336,8 @@ const cases = [[U, "freshness", {}], [U, "models", {}], [U, "activity", {}], [U,
   [U, "recent_sessions", { agent: "", since: "2000-01-01 00:00:00" }], [U, "recent_sessions", { agent: "cursor", since: "2000-01-01 00:00:00" }],
   [U, "recent_sessions", { agent: "", since }],
   [I, "freshness", {}], [I, "findings", {}], [I, "blocks", {}],
-  ...messageCases()].filter(([d, n]) => `${d}/${n}`.startsWith(process.argv[2] || ""));
-if (!cases.length) { console.error(`no case matches "${process.argv[2]}" (a prefix of <dashboard>/<query>)`); process.exit(2); }
+  ...messageCases()].filter(([d, n]) => `${d}/${n}`.startsWith(PREFIX));
+if (!cases.length) { console.error(`no case matches "${PREFIX}" (a prefix of <dashboard>/<query>)`); process.exit(2); }
 // The fixture's timestamps and the queries' 90- and 91-day windows both come from each query's CURRENT_DATE,
 // so a case's two queries must run on the same UTC day. If they may not have (within 2 minutes of midnight,
 // for clock skew with the engines), wait until 2 minutes past midnight and run the case again.
@@ -337,12 +353,12 @@ async function sameDay(f) {
 
 let fails = 0;
 for (const [dash, name, values] of cases) {
-  const [sf, at] = await sameDay(() => [run("snowflake", dash, name, values), run("aws", dash, name, values)]);
+  const [sf, at] = await sameDay(() => [run(OTHER, dash, name, values), run("aws", dash, name, values)]);
   const a = canon(sf), b = canon(at), same = JSON.stringify(a) === JSON.stringify(b);
   console.log(`${same ? "ok  " : "DIFF"} ${dash}/${name} ${JSON.stringify(values)}: ${sf.length} rows${same ? "" : ` (Athena ${at.length})`}`);
   if (!same) {
     fails++;
-    for (const r of a.filter(x => !b.includes(x)).slice(0, 4)) console.log(`  only Snowflake: ${r}`);
+    for (const r of a.filter(x => !b.includes(x)).slice(0, 4)) console.log(`  only ${NAME}: ${r}`);
     for (const r of b.filter(x => !a.includes(x)).slice(0, 4)) console.log(`  only Athena:    ${r}`);
   }
 }
