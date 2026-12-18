@@ -205,9 +205,11 @@ covers flagged operations.
 ## AI-reviewed findings
 
 Every finding stays in the tables, whatever the AI review concluded. `review_verdict`
-'false_positive' or 'benign_positive' means the AI review judged the finding not a real risk.
-Keep those findings in answers and give the verdict with them; leave them out only when the user
-asks.
+'false_positive' or 'benign_positive' means the AI review dismissed the finding: it judged it
+not a real risk. The console leaves dismissed findings out by default. So lead each count and
+list with the findings the AI review did not dismiss
+(`review_verdict IS NULL OR review_verdict NOT IN ('false_positive', 'benign_positive')`), then
+give the dismissed ones apart, with their verdict. Count them together only when the user asks.
 
 ## Known gaps
 
