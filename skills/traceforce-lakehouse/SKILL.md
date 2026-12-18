@@ -1,12 +1,13 @@
 ---
 name: traceforce-lakehouse
-description: "Query the TraceForce lakehouse (Athena or Snowflake over Iceberg in AWS, BigQuery over Iceberg in GCP, or Snowflake or Databricks over Iceberg in Azure) to answer questions about AI-agent activity from agents such as Claude Code, Claude, Cursor, GitHub Copilot and ChatGPT: prompts, tool calls, MCP servers, tokens and cost, sensitive-data, containment and prompt-injection findings, devices, users and accounts. Use when someone asks who did what with an AI agent, wants an audit or investigation of agent activity, or mentions agent_events, the lake, Athena, BigQuery, Snowflake, Databricks or SQL over TraceForce data. Read-only. Not for the TraceForce REST API or console."
+description: "Query the TraceForce lakehouse (Athena or Snowflake over Iceberg in AWS, BigQuery over Iceberg in GCP, Snowflake or Databricks over Iceberg in Azure, or the local DuckDB lakehouse on a trial device) to answer questions about AI-agent activity from agents such as Claude Code, Claude, Cursor, GitHub Copilot and ChatGPT: prompts, tool calls, MCP servers, tokens and cost, sensitive-data, containment and prompt-injection findings, devices, users and accounts. Use when someone asks who did what with an AI agent, wants an audit or investigation of agent activity, or mentions agent_events, the lake, Athena, BigQuery, Snowflake, Databricks, DuckDB or SQL over TraceForce data. Read-only. Not for the TraceForce REST API or console."
 ---
 
 # TraceForce lakehouse
 
 Needs the user's lakehouse sign-in (cloud CLI, or Snowflake or Databricks credentials) where commands run,
-normally their own computer. In a hosted sandbox without it, tell the user it has to run on their computer.
+normally their own computer; a trial's local lakehouse needs only the trial device. In a hosted sandbox
+without either, tell the user it has to run on their computer.
 
 ## Rules
 
@@ -44,10 +45,11 @@ Azure (Databricks). The engine picks the script:
 - **BigQuery** → `bq_query.sh` (see "GCP (BigQuery)" below).
 - **Snowflake**, on AWS or Azure → `snowflake_query.sh` (see "Snowflake (AWS or Azure)" below).
 - **Databricks** → `databricks_query.sh` (see "Azure (Databricks)" below).
+- **Neither named** → `duckdb_query.sh`, a trial device's local lakehouse (see "Local (DuckDB,
+  trial)" below); exit 3 means this device has none, so ask.
 
-"AWS" alone could be Athena or Snowflake, and "Azure" alone Snowflake or Databricks, so ask; if
-neither cloud nor engine is named, ask. Do not infer either from which credentials are present — a
-machine often has several.
+"AWS" alone could be Athena or Snowflake, and "Azure" alone Snowflake or Databricks, so ask. Do not
+infer a cloud or engine from which credentials are present — a machine often has several.
 
 Use the bundled script; do not reimplement it with raw `aws athena` / `bq` / Snowflake connector /
 Databricks API calls.
@@ -164,6 +166,40 @@ example SQL is Athena/Trino. Translate to Databricks SQL:
 - `SHOW TABLES` and `DESCRIBE <table>` work as written.
 - `CROSS JOIN UNNEST(CAST(json_parse(x) AS array(varchar)))` -> `LATERAL VIEW explode(from_json(x, 'array<string>')) t AS elem` (unnesting a JSON array of strings).
 
+## Local (DuckDB, trial)
+
+A trial has no cloud lakehouse: Scout keeps the org's agent activity and a snapshot of its metadata
+tables on the device, and `duckdb_query.sh` loads what is new into a DuckDB database in the user's
+cache before each query. Use it only when no cloud or engine is named.
+
+```bash
+"${CLAUDE_SKILL_DIR}/scripts/duckdb_query.sh" "SELECT agent, count(*) FROM agent_events WHERE ts > now() - INTERVAL 7 DAY GROUP BY 1"
+```
+
+Needs the duckdb CLI, 1.3 or newer, and no sign-in. Exit 4 means it is missing or too old: give the
+user the install command (`brew install duckdb`, `winget install DuckDB.cli` or
+`curl https://install.duckdb.org | sh`) and rerun once they have. Output and row cap are as for
+Athena. The database opens read-only, with no access to other files or the network.
+
+- Query only through the script; never read Scout's folder yourself.
+- The local lakehouse keeps only the last 30 days of activity (each sync deletes older rows). When a
+  question reaches further back, answer from what is there and say that older activity can't be
+  pulled locally; it is only in the cloud lakehouse, if the organization has one.
+- Activity is recorded only while the org's Logging Policy is on in TraceForce: no rows for a period
+  can mean the policy was off. Say so when an answer is empty or thin.
+- Query `agent_events` (its `cost_usd` includes the list-price estimate), not the loader's own
+  `agent_events_base`, `loaded_files` and `snapshot_generation`.
+
+The reference/* schema is identical, but its example SQL is Athena/Trino. Translate to DuckDB SQL:
+- `json_extract_scalar(x, '$.gen_ai.tool.name')` -> `json_extract_string(x, '$."gen_ai.tool.name"')` —
+  **double-quote dotted keys**, or they read as nested paths and return NULL. The reference's bracket
+  form `$["cursor.version"]` fails here: write `'$."cursor.version"'`.
+- The script's session is UTC, as `ts` is: `current_timestamp - interval '7' day` ->
+  `now() - INTERVAL 7 DAY`; `date_format(ts, '%Y-%m-%d')` -> `strftime(ts, '%Y-%m-%d')`.
+- `SHOW TABLES` and `DESCRIBE <table>` work as written.
+- `CROSS JOIN UNNEST(CAST(json_parse(x) AS array(varchar)))` ->
+  `CROSS JOIN unnest(from_json(x, '["VARCHAR"]')) AS t(elem)` (unnesting a JSON array of strings).
+
 ## Workflow
 
 1. Pick the tables the question needs and read only their files under `reference/tables/`.
@@ -174,7 +210,7 @@ example SQL is Athena/Trino. Translate to Databricks SQL:
 4. If a query fails with "column cannot be resolved" or a type error, introspect the schema
    (Athena: `DESCRIBE traceforce.<table>`; BigQuery: `SELECT column_name, data_type FROM
    traceforce_lakehouse.INFORMATION_SCHEMA.COLUMNS WHERE table_name = '<table>'`; Snowflake:
-   `DESCRIBE TABLE "<table>"`; Databricks: `DESCRIBE <table>`), fix, rerun.
+   `DESCRIBE TABLE "<table>"`; Databricks and DuckDB: `DESCRIBE <table>`), fix, rerun.
    A table or column that is missing altogether means the customer's lakehouse module predates
    it: say so (re-applying Terraform with the current module adds it) and answer without it.
    If it returns 0 rows: widen the window, check `deleted_at`, and check that every
