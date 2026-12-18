@@ -1,8 +1,8 @@
-# AI finding reviewer on AWS (traceforce-scout cloud/finding-reviewer, CLOUD=aws): a Lambda function that EventBridge
-# Scheduler invokes hourly, as the AWS collector. It claims findings from TraceForce, reads their session from the
-# lakehouse's agent_events through Athena and their evidence from the logs bucket, asks Claude on Amazon Bedrock
-# through the region's geography (us, eu, jp or au inference profile), writes an explanation file next to the
-# evidence and reports a verdict. Limits (conversations per claim, daily calls) are TraceForce settings, not inputs.
+# TraceForce finding reviewer on AWS: a Lambda function that EventBridge Scheduler invokes hourly, as the AWS
+# collector. It claims findings from TraceForce, reads their session from the lakehouse's agent_events through Athena
+# and their evidence from the logs bucket, asks Claude on Amazon Bedrock through the region's geography (us, eu, jp or
+# au inference profile), writes an explanation file next to the evidence and reports a verdict. Limits
+# (conversations per claim, daily calls) are TraceForce settings, not inputs.
 
 data "aws_caller_identity" "current" {}
 data "aws_region" "current" {}
