@@ -27,7 +27,8 @@ If a hook changed files, stage them and commit again. `git commit --no-verify` s
 
 Tests the hooks don't run:
 
-- the golden SQL tests, `tests/golden/` (see its README);
+- the golden SQL tests, `tests/golden/` (see its README); the local (DuckDB) one runs offline:
+  `python3 tests/golden/run_duckdb.py`;
 - the Azure Databricks module's role rule set (who may deploy, and the account ID checks), with
   mocked providers, no cloud access: `cd terraform/azure/databricks && terraform init
   -backend=false && terraform test`. Needs Terraform 1.7 or newer; the module itself needs 1.5.
