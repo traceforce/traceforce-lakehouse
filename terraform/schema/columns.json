@@ -363,7 +363,12 @@
       "conversation_storage:string",
       "created_at:timestamp",
       "updated_at:timestamp",
-      "issue_detail:string"
+      "issue_detail:string",
+      "review_verdict:string",
+      "review_reason:string",
+      "reviewed_at:timestamp",
+      "review_facts:string",
+      "review_detail_storage:string"
     ],
     "org_sensitive_data_custom_types": [
       "id:string",
@@ -396,7 +401,12 @@
       "conversation_storage:string",
       "created_at:timestamp",
       "updated_at:timestamp",
-      "issue_detail:string"
+      "issue_detail:string",
+      "review_verdict:string",
+      "review_reason:string",
+      "reviewed_at:timestamp",
+      "review_facts:string",
+      "review_detail_storage:string"
     ],
     "prompt_injection_findings": [
       "id:string",
@@ -413,7 +423,12 @@
       "conversation_storage:string",
       "created_at:timestamp",
       "updated_at:timestamp",
-      "issue_detail:string"
+      "issue_detail:string",
+      "review_verdict:string",
+      "review_reason:string",
+      "reviewed_at:timestamp",
+      "review_facts:string",
+      "review_detail_storage:string"
     ],
     "agent_conversations": [
       "id:string",

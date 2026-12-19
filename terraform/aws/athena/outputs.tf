@@ -26,3 +26,18 @@ output "exports_root" {
   description = "Where TraceForce's export job writes <table>/dt=YYYY-MM-DD/<HHMMSS>.jsonl.gz"
   value       = local.exports_root
 }
+
+output "logs_bucket" {
+  description = "The logs bucket, for the AI finding reviewer module (terraform/aws-finding-reviewer)."
+  value       = var.logs_bucket
+}
+
+output "logs_prefix" {
+  description = "TraceForce's key prefix in the logs bucket, for the AI finding reviewer module: its access stops there."
+  value       = var.logs_prefix
+}
+
+output "logs_kms_key_arn" {
+  description = "The logs bucket's customer-managed KMS key (null for SSE-S3), for the AI finding reviewer module."
+  value       = var.logs_kms_key_arn
+}

@@ -15,10 +15,12 @@ Consumer: the lakehouse module's daily MERGE/DELETE — the `export_<table>` Glu
   12:30 UTC, so a later file is merged the next day or on a manual `{"job":"exports"}` run). A manual re-run the same day writes a
   second file; the consumer takes the lexically greatest path among the files with at least one
   row within the last 7 days of `dt` (see the empty-file note below), so the newest file wins and
-  nothing is ever overwritten or deleted. Failures are not
+  nothing is ever overwritten. Failures are not
   retried automatically; the next daily run supersedes them.
+- Files with a `dt` more than 8 days before the run's UTC date are deleted, so no consumer may
+  read further back than that.
 - Permissions: the job runs under the TraceForce role the customer's Storage Provider grant
-  already trusts and only ever calls PutObject on a new key; it never overwrites or deletes.
+  already trusts and writes only new keys; it never overwrites.
 - One file per table per run (gzip, JSON Lines, UTF-8). An empty table still writes a
   zero-line file, but no engine reads rows from it, so the newest non-empty file stays the
   effective snapshot: a table that genuinely drops to zero rows keeps its stale mirror rows
@@ -63,6 +65,8 @@ Decoded columns (`[]` = JSON text array):
   org custom type, exported as `custom_<id>` (e.g. `custom_100001`)
 - `org_sensitive_data_custom_types`: `category`
 - `prompt_injection_findings`: `finding_status`
+- the three findings tables: `review_verdict`, `review_reason` (e.g. `real_action`,
+  `not_reviewed_no_session`, `failed`)
 - `sandboxes`: `runtime_type`
 - `agent_accounts`: `agent_type`, `plan`
 - `agent_instances`: `agent_type`, `agent_deployment`, `unknown_plan_reason`, `model_host`
@@ -100,6 +104,8 @@ Enum keys inside JSON columns are decoded the same way (`k[]` = every element of
   `.min_tls_version` (reads `1_2`, `1_3`, ...); `tools.tools[].tool_status`, `tools.tools[].hitl_setting`,
   `tools.tools[].permission_type`
 - `agent_issues`, `mcp_server_issues`: `metadata.resolutionReason`, `metadata.dismissalReason`
+- the three findings tables: `review_facts.environment`, `.user_asked`, `.injection_followed`,
+  `.injection_source`, `.went_somewhere`, and `.bulk` (sensitive_data_findings only, set by TraceForce)
 
 Only an integer at a listed key is decoded; a missing key, null, string or non-integer number is
 left as is. A listed column is re-encoded as compact JSON with sorted keys.
@@ -116,6 +122,9 @@ same row:
 - `issue_detail` on `sensitive_data_findings` (from `category`), `connector_containment_findings`
   (from `risky_action_category`) and `prompt_injection_findings`: the issue detail TraceForce
   maps the finding to, decoded like `issue_types.issue_detail`; NULL when it maps to none.
+- `review_detail_storage` on the three findings tables (from `review_meta`): its `detail_storage`
+  pointer to the AI review's explanation file, decoded like `customer_storage`; NULL when there is
+  none. The rest of `review_meta` is internal and not exported.
 
 ## Producer-side validation
 

@@ -11,9 +11,9 @@
 # snapshot per table per day as gzipped JSON Lines to
 #   ${exports_root}<table>/dt=YYYY-MM-DD/<HHMMSS>.jsonl.gz
 # under the same TraceForce role your Storage Provider grant already trusts; the job only
-# creates new keys, it never overwrites or deletes. The daily "exports" run of the state machine MERGEs the newest
+# creates new keys, it never overwrites. The daily "exports" run of the state machine MERGEs the newest
 # snapshot into the Iceberg table and deletes rows that vanished from it, so the Iceberg
-# table always equals the last snapshot. Old snapshots are the customer's to expire.
+# table always equals the last snapshot.
 #
 # One column list per table drives three things: the Glue source table (all strings,
 # parsed from JSON), the Iceberg target table (typed), and the CASTs in the MERGE SQL.
