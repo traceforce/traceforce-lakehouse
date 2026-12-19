@@ -98,7 +98,7 @@ IAM resources in that account; deploy in the bucket's region.
    }
 
    module "traceforce_lakehouse" {
-     source      = "github.com/traceforce/traceforce-lakehouse//terraform/aws/athena?ref=1.11.0"
+     source      = "github.com/traceforce/traceforce-lakehouse//terraform/aws/athena?ref=1.12.0"
      logs_bucket = "acme-traceforce-logs"
      logs_prefix = "traceforce" # "" if TraceForce writes at the bucket root
 
@@ -233,7 +233,7 @@ Snowflake, `alarm_notification_email`), `create_glue_integration` (no Glue), and
    }
 
    module "traceforce_lakehouse" {
-     source      = "github.com/traceforce/traceforce-lakehouse//terraform/aws/snowflake?ref=1.11.0"
+     source      = "github.com/traceforce/traceforce-lakehouse//terraform/aws/snowflake?ref=1.12.0"
      logs_bucket = "acme-traceforce-logs"
      logs_prefix = "traceforce" # "" if TraceForce writes at the bucket root
 
@@ -379,7 +379,7 @@ APIs — in practice **project Owner**.
    }
 
    module "traceforce_lakehouse" {
-     source      = "github.com/traceforce/traceforce-lakehouse//terraform/gcp?ref=1.11.0"
+     source      = "github.com/traceforce/traceforce-lakehouse//terraform/gcp?ref=1.12.0"
      logs_bucket = "acme-traceforce-logs"
      logs_prefix = "traceforce" # "" if TraceForce writes at the bucket root
 
@@ -397,6 +397,13 @@ APIs — in practice **project Owner**.
    `traceforce_lakehouse` dataset.
 
    The first load runs within the hour and covers the last few days.
+
+**Optional: AI finding reviewer.** TraceForce turns it on per org. Then the console's `main.tf` (Deploy lakehouse)
+also deploys it: a Cloud Run job in the lakehouse's project that reviews TraceForce findings with Gemini on Vertex AI
+every hour, using the lakehouse session data. The model is called in the lakehouse's multi-region, so the lakehouse
+must be in the US or the EU. Elsewhere, apply refuses the module. The job may use only the objects under `logs_prefix`. With a prefix, the logs bucket
+needs uniform bucket-level access, since that limit is an IAM condition. Apply waits 3 minutes at the end, so the
+new permissions reach all Google services before the first run.
 
 </details>
 
@@ -507,7 +514,7 @@ APIs — in practice **project Owner**.
    }
 
    module "traceforce_lakehouse" {
-     source = "github.com/traceforce/traceforce-lakehouse//terraform/azure/snowflake?ref=1.11.0"
+     source = "github.com/traceforce/traceforce-lakehouse//terraform/azure/snowflake?ref=1.12.0"
 
      # Must be globally unique across all of Azure (storage account names share one namespace
      # account-wide) and stable for the life of the deployment: changing it later destroys and
@@ -712,7 +719,7 @@ would destroy and recreate the tables, deleting their data.
    }
 
    module "traceforce_lakehouse" {
-     source = "github.com/traceforce/traceforce-lakehouse//terraform/azure/databricks?ref=1.11.0"
+     source = "github.com/traceforce/traceforce-lakehouse//terraform/azure/databricks?ref=1.12.0"
 
      # Must be globally unique across all of Azure (storage account names share one namespace
      # account-wide) and stable for the life of the deployment: changing it later destroys and
