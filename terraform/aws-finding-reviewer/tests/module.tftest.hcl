@@ -72,8 +72,9 @@ run "us_region" {
       JOB_TIMEOUT_SECONDS              = "1800"
       TRACEFORCE_API_URL               = "https://api.traceforce.co"
       TRACEFORCE_CREDENTIAL_SECRET_ARN = aws_secretsmanager_secret.credential.arn
+      GOMEMLIMIT                       = "1800MiB"
     })
-    error_message = "The function must get CLOUD=aws, LAKE=athena, the workgroup, the agent_events table, the bucket, its timeout, the API URL and the secret's ARN, and no credential."
+    error_message = "The function must get CLOUD=aws, LAKE=athena, the workgroup, the agent_events table, the bucket, its timeout, the API URL, the secret's ARN and GOMEMLIMIT under its memory, and no credential."
   }
   assert {
     condition     = aws_lambda_function.reviewer.timeout == 1800 && aws_lambda_function.reviewer.runtime == "provided.al2023" && aws_lambda_function.reviewer.handler == "bootstrap" && aws_lambda_function.reviewer.architectures == tolist(["x86_64"])

@@ -171,6 +171,8 @@ resource "aws_lambda_function" "reviewer" {
       JOB_TIMEOUT_SECONDS              = tostring(local.reviewer_timeout_seconds)
       TRACEFORCE_API_URL               = var.traceforce_api_url
       TRACEFORCE_CREDENTIAL_SECRET_ARN = aws_secretsmanager_secret.credential.arn # {"client_id": ..., "client_secret": ...}
+      # Under memory_size: Go's GC frees memory harder before the function runs out.
+      GOMEMLIMIT = "1800MiB"
     }
   }
 
