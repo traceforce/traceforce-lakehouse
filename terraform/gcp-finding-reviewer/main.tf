@@ -108,6 +108,10 @@ resource "google_cloud_run_v2_job" "reviewer" {
           limits = { cpu = "1", memory = "2Gi" } # 4 conversations at a time, each up to 50,000 session rows
         }
         env {
+          name  = "GOMEMLIMIT" # under the 2Gi limit: Go's GC frees memory harder before the job runs out
+          value = "1800MiB"
+        }
+        env {
           name  = "GCP_PROJECT"
           value = local.project
         }
