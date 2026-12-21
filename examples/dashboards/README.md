@@ -55,8 +55,8 @@ Before serving, `serve.mjs` checks, in order:
   are all set (key-pair sign-in) or none are (a `connections.toml` connection), and a small query on the
   `traceforce_lakehouse` database succeeds as the reader role, which shows who you're signed in as, in
   which account. It may resume the query warehouse.
-- **DuckDB:** Scout's lakehouse folder is on this device, the duckdb CLI (1.3 or newer) is installed,
-  and a small query on the local lakehouse succeeds.
+- **DuckDB:** Scout's database and duckdb CLI are on this device, and a small query on the local
+  lakehouse succeeds.
 
 The first check that fails stops it with what's wrong and the fix, for example:
 
@@ -105,9 +105,9 @@ skill's query script, so it needs the same credentials:
   lakehouse's query warehouse, `traceforce_lakehouse_query`, and use its credits: opening a page resumes
   it if it's suspended (billed for at least a minute), and a page runs its queries at once, so they may
   queue there. Each query may run up to 590 s.
-- **DuckDB:** `duckdb_query.sh`, with the duckdb CLI, 1.3 or newer, and no sign-in. Before each query it
-  loads what is new in Scout's lakehouse folder into its database in your user cache (the skill's
-  `SKILL.md`, "Local (DuckDB, trial)"), which keeps the last 30 days of activity.
+- **DuckDB:** `duckdb_query.sh`, with no install and no sign-in: it reads the database Scout builds on
+  the device, through Scout's duckdb CLI (the skill's `SKILL.md`, "Local (DuckDB, trial)"), which
+  keeps the last 30 days of activity.
 
 If a page later says it couldn't load from the lake, the terminal running the server shows Athena's,
 BigQuery's, Databricks', Snowflake's or DuckDB's error.

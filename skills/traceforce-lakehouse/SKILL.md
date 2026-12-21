@@ -169,20 +169,19 @@ example SQL is Athena/Trino. Translate to Databricks SQL:
 ## Local (DuckDB, trial)
 
 A trial has no cloud lakehouse: Scout keeps the org's agent activity and a snapshot of its metadata
-tables on the device, and `duckdb_query.sh` loads what is new into a DuckDB database in the user's
-cache before each query. Use it only when no cloud or engine is named.
+tables in a DuckDB database on the device, and `duckdb_query.sh` reads it through Scout's own duckdb
+CLI. Use it only when no cloud or engine is named.
 
 ```bash
 "${CLAUDE_SKILL_DIR}/scripts/duckdb_query.sh" "SELECT agent, count(*) FROM agent_events WHERE ts > now() - INTERVAL 7 DAY GROUP BY 1"
 ```
 
-Needs the duckdb CLI, 1.3 or newer, and no sign-in. Exit 4 means it is missing or too old: give the
-user the install command (`brew install duckdb`, `winget install DuckDB.cli` or
-`curl https://install.duckdb.org | sh`) and rerun once they have. Output and row cap are as for
-Athena. The database opens read-only, with no access to other files or the network.
+No install and no sign-in. Output and row cap are as for Athena. The database opens read-only, with
+no access to other files or the network. "Scout is updating the local lakehouse database" means
+Scout is loading new activity: wait a minute and rerun.
 
 - Query only through the script; never read Scout's folder yourself.
-- The local lakehouse keeps only the last 30 days of activity (each sync deletes older rows). When a
+- The local lakehouse keeps only the last 30 days of activity (Scout deletes older rows). When a
   question reaches further back, answer from what is there and say that older activity can't be
   pulled locally; it is only in the cloud lakehouse, if the organization has one.
 - Activity is recorded only while the org's Logging Policy is on in TraceForce: no rows for a period
