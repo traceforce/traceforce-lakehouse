@@ -1,4 +1,4 @@
-# Relay for the dashboards' Snowflake sign-in (dashboard_sign_in.tf). Browsers can't read
+# Relay for the dashboards' Snowflake sign-in (core's dashboard_sign_in.tf). Browsers can't read
 # Snowflake's OAuth token endpoint, so the dashboard posts the token request to this Function and it
 # forwards the request to the account's endpoint (relay/, with the logic shared with AWS in
 # terraform/snowflake/relay/relay.mjs). Tokens pass through the customer's own subscription only;
@@ -107,8 +107,8 @@ resource "azurerm_function_app_flex_consumption" "relay" {
   }
 
   app_settings = {
-    TOKEN_URL                        = "${local.dashboard_account_url}/oauth/token-request"
-    CLIENT_ID                        = try(local.dashboards_lookup["CLIENT_ID"], null)
+    TOKEN_URL                        = "${module.core.dashboard_sign_in.account_url}/oauth/token-request"
+    CLIENT_ID                        = module.core.dashboard_sign_in.snowflake.client_id
     ALLOWED_ORIGIN                   = trimsuffix(var.dashboard_sign_in.console_origin, "/")
     AzureWebJobsStorage__accountName = azurerm_storage_account.relay[0].name
     AzureWebJobsStorage__credential  = "managedidentity"

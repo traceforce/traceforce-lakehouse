@@ -6,8 +6,8 @@ recorded directly — see the authoritative source below. Historically it had to
 from the agent_events logs per agent using the literals further down; that path is now the
 fallback, not the primary answer.
 
-**Authoritative source (ENG-654): the `enforcement_events` table.** Scout's hooks now record what
-they enforce (and Scout's proxy records Identity Federation plan blocks on Claude and ChatGPT chat) — block/warn × deny/ask/deny_once/allowed_after_warn, per control and surface, plus
+**Authoritative source (ENG-654): the `enforcement_events` table.** Scout's hook now records what
+it enforced — block/warn × deny/ask/deny_once/allowed_after_warn, per control and surface, plus
 the user's approval of an ask (`ask_approved`, written by the collector) — as a
 structured, append-only ledger, mirrored to the lakehouse as `enforcement_events` (see
 `tables/enforcement_events.md`). Prefer it for "what did TraceForce prevent" — **when it has
@@ -68,14 +68,12 @@ file's override pairs on its own `correlation_id`), but a count is per attempt:
   shell-form copy of one `PreToolUse`) writes TWO rows for ONE call — they share the `tool_use_id`,
   so they fold into one attempt too. Never count raw `record_id` rows.
 - A row with no correlation id and no attempt id (Cursor's file-read and MCP callbacks, Copilot's
-  prompt blocks, Identity Federation rows from Scout's proxy: every Claude one, and a ChatGPT one
-  whose refused send named no user message) is clustered instead: rows
-  with the same session, kind (sensitive data, Identity Federation, or a risky action for the
-  containment and MCP controls), prompt-or-tool, tool name, description and mode are one attempt
-  when they land within 3 seconds. The tile keeps the first copy and drops any copy within 3 seconds
-  of the last copy it kept; the SQL below starts a new attempt after any gap over 3 seconds. They
-  differ only for a run of copies each under 3 seconds apart that lasts longer than 3 seconds, which
-  a double-fired hook does not produce.
+  prompt blocks) is clustered instead: rows with the same session, kind (sensitive data, or a risky
+  action for the containment and MCP controls), prompt-or-tool, tool name, description and mode are
+  one attempt when they land within 3 seconds. The tile keeps the first copy and drops any copy within
+  3 seconds of the last copy it kept; the SQL below starts a new attempt after any gap over 3 seconds.
+  They differ only for a run of copies each under 3 seconds apart that lasts longer than 3 seconds,
+  which a double-fired hook does not produce.
 - An attempt is prevented when any of its rows is (a file the user let through leaves the others
   prevented); it is pending only when every row is pending.
 
@@ -187,15 +185,14 @@ l3 AS (SELECT node, MIN(lbl) AS lbl FROM (SELECT node, lbl FROM l2 UNION ALL
          SELECT e.b AS node, l.lbl FROM edges e JOIN l2 l ON l.node = e.a) t GROUP BY node),
 l4 AS (SELECT node, MIN(lbl) AS lbl FROM (SELECT node, lbl FROM l3 UNION ALL
          SELECT e.b AS node, l.lbl FROM edges e JOIN l3 l ON l.node = e.a) t GROUP BY node),
--- Rows with no id at all (Cursor file-read / MCP callbacks, Copilot prompts, proxy plan blocks with no message id): copies of one hook
+-- Rows with no id at all (Cursor file-read / MCP callbacks, Copilot prompts): copies of one hook
 -- fire land within 3 seconds, so cluster them on the tile's id-less identity and time.
 idless AS (
   SELECT final, detected_at,
          concat('t|', org_id, '|', agent_type, '|', COALESCE(device_id, ''), '|', conversation_external_id, '|',
-                CASE WHEN control IN ('sensitive_data', 'identity_federation') THEN control ELSE 'risky_action' END, '|',
+                CASE WHEN control = 'sensitive_data' THEN 'sensitive_data' ELSE 'risky_action' END, '|',
                 CASE WHEN surface IN ('prompt', 'prompt_file') THEN 'prompt' ELSE 'tool_call' END, '|',
-                CASE WHEN control = 'identity_federation' THEN 'prompt on a blocked plan'
-                     WHEN surface IN ('prompt', 'prompt_file') THEN 'prompt with sensitive data'
+                CASE WHEN surface IN ('prompt', 'prompt_file') THEN 'prompt with sensitive data'
                      ELSE COALESCE(tool_name, 'tool') END, '|',
                 COALESCE(substr(description, 1, 600), ''), '|', mode) AS grp
   FROM keyed WHERE own_key IS NULL AND corr_key IS NULL
@@ -220,20 +217,7 @@ FROM (SELECT attempt, MAX(final) AS f FROM attempts GROUP BY attempt) per_attemp
 ```
 
 It covers
-the hook-enforced agents (Claude Code, ChatGPT Codex, GitHub Copilot CLI, Cursor). Identity
-Federation's plan block (`control = 'identity_federation'`: a prompt refused because the agent was
-signed in to an account on a plan the policy blocks) is recorded by the Claude Code, Codex and
-Cursor prompt hooks (a Cowork task on the device files under Claude Code, and the ChatGPT desktop
-app's Work and Codex modes under Codex) and by Scout's proxy for Claude (claude.ai and the Claude
-desktop app's chat, `agent_type = 'claude'`) and ChatGPT (chatgpt.com and the ChatGPT desktop app's
-Chat mode, `agent_type = 'chatgpt'`). Proxy rows carry no evidence. A Claude proxy row has no
-`message_external_id`, nor does a ChatGPT proxy row whose refused send carried no user message id
-(e.g. a continue or regenerate); such rows count as id-less attempts. A ChatGPT proxy row refused on
-a chat's first message has no chat yet, so its `conversation_external_id` is the message id. Only
-scout releases that include this change record plan blocks. Scout first refuses plan-blocked
-prompts in 1.0.63 (1.0.62 and older don't refuse at all), and builds from 1.0.63 until that release
-refuse them but write no row, so those devices show 0 plan blocks — not proof that none happened. Not recorded:
-Claude's unified mode, Microsoft Copilot and the sign-in guards. The per-agent
+the hook-enforced agents (Claude Code, ChatGPT Codex, GitHub Copilot CLI, Cursor). The per-agent
 heuristics below remain the fallback for activity that predates the ledger (or a lakehouse where it
 is not yet populated), and for surfaces the hook does not cover — notably the Cowork inline proxy.
 
@@ -289,7 +273,7 @@ them to show what TraceForce enforced, never to suppress a finding or incident.
 > it, and use these heuristics only where it is absent (pre-ledger activity, uncovered surfaces).
 
 `sd_enforcement` and `containment_enforcement` are the policy MODE that was configured
-(warn or block), never the outcome. Whether something was actually blocked lives in the event:
+(warn, block or redact), never the outcome. Whether something was actually blocked lives in the event:
 
 - Claude Code, `event_name = 'tool_decision'`: `decision = 'reject'` with
   `json_extract_scalar(attrs_json, '$.source') = 'hook'` is a hook denying — TraceForce's OR one the
@@ -334,6 +318,7 @@ them to show what TraceForce enforced, never to suppress a finding or incident.
   the eight-`*` run is only a threshold to skip incidental short `*` runs, so it can miss a
   matched value shorter than eight bytes. Needs redaction on (the default); with redaction off,
   prompt blocks are not observable, and blocked prompts never produce a finding row.
+- Redacted prompts: `event_name = 'user_prompt' AND sd_enforcement = 'redact'` (from `agent_events`; `enforcement_events` has no redact rows). Count them as prevented, like blocks.
 - Cursor sensitive-data blocks are not observable from Cursor's OWN telemetry (no stamp, no
   event) — only the `enforcement_events` ledger records them. The same goes for Codex, which has
   no per-agent literal here at all.

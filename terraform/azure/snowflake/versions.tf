@@ -1,6 +1,8 @@
 # Child module: the caller's root configuration supplies the azurerm, azuread and snowflake
 # providers (and therefore the Azure credentials and Snowflake connection) and the state
-# backend. See README.
+# backend. Creating the Iceberg tables needs a warehouse in Terraform's session, before this
+# module's warehouse exists: the deploy user's default warehouse, or the provider's warehouse
+# argument. See README, "Azure (Snowflake)".
 terraform {
   required_version = ">= 1.5"
   required_providers {
