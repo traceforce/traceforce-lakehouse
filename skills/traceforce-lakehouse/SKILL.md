@@ -237,6 +237,15 @@ command from that event's `tool_args` (`operation` is only a summary). Do not co
 `tool_args`: it is truncated and redacted and will disagree with the console. Say the answer
 covers flagged operations.
 
+## AI-reviewed findings
+
+Every finding stays in the tables, whatever the AI review concluded. `review_verdict`
+'false_positive' or 'benign_positive' means the AI review dismissed the finding: it judged it
+not a real risk. The console leaves dismissed findings out by default. So lead each count and
+list with the findings the AI review did not dismiss
+(`review_verdict IS NULL OR review_verdict NOT IN ('false_positive', 'benign_positive')`), then
+give the dismissed ones apart, with their verdict. Count them together only when the user asks.
+
 ## Known gaps
 
 - GitHub Copilot is pseudonymous: no email, no org id, and most of its rows share one
