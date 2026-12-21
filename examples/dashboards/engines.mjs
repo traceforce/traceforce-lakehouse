@@ -77,6 +77,13 @@ export const ENGINES = {
     sessionSpans: "SELECT \"session_id\" AS \"session_id\", TO_CHAR(MIN(\"ts\"), 'YYYY-MM-DD HH24:MI:SS.FF6') AS \"t0\", " +
       "TO_CHAR(MAX(\"ts\"), 'YYYY-MM-DD HH24:MI:SS.FF6') AS \"t1\" FROM \"agent_events\" WHERE \"session_id\" IS NOT NULL " +
       "AND \"ts\" >= DATEADD('day', -92, CURRENT_DATE())::TIMESTAMP_NTZ GROUP BY \"session_id\"" },
+  // The local (trial) lakehouse, DuckDB on this device. Its error comes first, after the script's "-- " notes
+  // on what it loaded. The script pins the session time zone to UTC, so current_date is the UTC date.
+  duckdb: { script: "duckdb_query.sh", queries: join("queries", "duckdb"), errorLine: lines => lines.find(l => !l.startsWith("-- ")),
+    quote: v => "'" + v.replaceAll("'", "''") + "'", ts: q => `TIMESTAMP ${q}`, col: name => name,
+    events: "agent_events", eventsPattern: /\b(?:traceforce_lakehouse\.(?:traceforce\.)?)?agent_events\b/g,
+    sessionSpans: "SELECT session_id, strftime(min(ts), '%Y-%m-%d %H:%M:%S.%f') AS t0, strftime(max(ts), '%Y-%m-%d %H:%M:%S.%f') AS t1 " +
+      "FROM agent_events WHERE session_id IS NOT NULL AND ts >= current_date - 92 GROUP BY session_id" },
 };
 
 // RFC 4180 CSV, as the query scripts write it: quoted fields may hold commas, doubled quotes and newlines.
