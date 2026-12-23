@@ -83,6 +83,9 @@ file's override pairs on its own `correlation_id`), but a count is per attempt:
   keep coming under a minute apart stay one attempt. Each email tried is its own attempt, so the
   count matches the rows Policy Enforcement Tracking lists. The tile groups before its day and person
   filters, and the SQL reads sign-ins from before its period, so both pick attempts by their first row.
+  Count each sign-in with no device id separately. After a device is deleted, the remaining ledger
+  rows cannot prove that two sign-ins came from the same device. Exclude rows without a known
+  enforcement time (`detected_at`) from time-bounded counts.
 - An attempt is prevented when any of its rows is (a file the user let through leaves the others
   prevented); it is pending only when every row is pending.
 
@@ -97,7 +100,8 @@ WITH ev AS (
          NULLIF(correlation_id, '') AS corr,
          CASE WHEN detected_at < current_timestamp - INTERVAL '30' DAY THEN 1 ELSE 0 END AS before_period
   FROM enforcement_events
-  WHERE (detected_at >= current_timestamp - INTERVAL '30' DAY OR surface = 'sign_in')
+  WHERE detected_at IS NOT NULL
+    AND (detected_at >= current_timestamp - INTERVAL '30' DAY OR surface = 'sign_in')
 ),
 -- A deny_once the user re-submitted past: its allowed_after_warn shares the correlation_id
 -- (searched over the whole ledger: an override can land just after the period).
@@ -202,7 +206,8 @@ l4 AS (SELECT node, MIN(lbl) AS lbl FROM (SELECT node, lbl FROM l3 UNION ALL
 idless AS (
   SELECT final, before_period, detected_at, surface = 'sign_in' AS sign_in,
          CASE WHEN surface = 'sign_in'
-              THEN concat('s|', org_id, '|', agent_type, '|', COALESCE(device_id, ''), '|', COALESCE(account_email, ''))
+              THEN concat('s|', org_id, '|', agent_type, '|',
+                          COALESCE(NULLIF(device_id, ''), concat('row:', id)), '|', COALESCE(account_email, ''))
               ELSE concat('t|', org_id, '|', agent_type, '|', COALESCE(device_id, ''), '|', conversation_external_id, '|',
                 CASE control WHEN 'sensitive_data' THEN 'sensitive_data'
                              WHEN 'identity_federation' THEN 'identity_federation' ELSE 'risky_action' END, '|',
