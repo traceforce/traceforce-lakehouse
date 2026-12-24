@@ -84,7 +84,14 @@ Decoded columns (`[]` = JSON text array):
 - `user_groups`: `user_group_source`
 - `user_group_members`, `idp_directory_users`: `state`
 - `enforcement_events`: `agent_type`, `control`, `surface`, `mode`, `action`,
-  `risky_action_subcategory`, `sensitive_data_category`, `account_plan`
+  `risky_action_subcategory`, `sensitive_data_category`, `account_plan`, `issue_detail`
+
+In 1.13.0, `enforcement_events.issue_detail` uses the same decoded values as
+`issue_types.issue_detail`. The binary processor classifies the account using the
+organization's email domains at ingestion. `rule_id` holds detector IDs.
+`account_email_inferred` is a boolean. It is true only when the processor filled
+a missing `account_email` from device discovery. `account_plan` is null for an
+unknown or conflicting plan.
 
 `mcp_categories.resource_type` uses an explicit `ISSUE_DETAIL_MCP_RESOURCE_TYPE_` prefix, so it
 reads `public` / `internal_apps`.

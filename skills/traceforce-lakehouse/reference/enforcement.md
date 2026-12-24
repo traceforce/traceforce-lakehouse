@@ -76,11 +76,14 @@ file's override pairs on its own `correlation_id`), but a count is per attempt:
   3 seconds of the last copy it kept; the SQL below starts a new attempt after any gap over 3 seconds.
   They differ only for a run of copies each under 3 seconds apart that lasts longer than 3 seconds,
   which a double-fired hook does not produce.
-- An Identity Federation sign-in row (`surface = 'sign_in'`) has no session and no attempt id, and
-  one sign-in takes several steps, each blocked and recorded. Rows with the same agent, device and
-  account (`account_email`) are one attempt while each lands within 60 seconds of the previous one:
-  the tile and the SQL below both start a new attempt after any gap over 60 seconds, so retries that
-  keep coming under a minute apart stay one attempt. Each email tried is its own attempt, so the
+- An Identity Federation sign-in row (`surface = 'sign_in'`) has no session or attempt id.
+  Before upload, the proxy records one attempt for repeated blocked email steps with the same
+  agent, device and email within 60 seconds of the previous step. The extension records each flow
+  and account once. For the same Google refusal, the proxy and extension share a record ID, so
+  even a later retry on the same Google sign-in page with the same account can remain one row.
+  The tile and SQL group the rows they receive by agent, device and account (`account_email`).
+  A gap over 60 seconds starts a new attempt. Retries within a minute of the previous row
+  stay one attempt. Each email tried is its own attempt, so the
   count matches the rows Policy Enforcement Tracking lists. The tile groups before its day and person
   filters, and the SQL reads sign-ins from before its period, so both pick attempts by their first row.
   Count each sign-in with no device id separately. After a device is deleted, the remaining ledger
@@ -241,19 +244,24 @@ FROM (SELECT attempt, MAX(final) AS f FROM attempts GROUP BY attempt HAVING MAX(
 ```
 
 It covers
-the hook-enforced agents (Claude Code, ChatGPT Codex, GitHub Copilot CLI, Cursor), and Identity
-Federation's sign-in block (`control = 'identity_federation'`, `surface = 'sign_in'`): a sign-in with
-an email whose domain the policy does not allow, stopped by Scout's proxy (Windows and macOS) or the
-browser extension, for Claude, ChatGPT, Cursor, Microsoft Copilot and GitHub Copilot (Claude Code
+the hook-enforced agents (Claude Code, ChatGPT Codex, GitHub Copilot CLI, Cursor and Claude for
+Cowork plan blocks). Identity Federation's sign-in block (`control = 'identity_federation'`,
+`surface = 'sign_in'`) records a sign-in stopped by Scout's proxy (Windows and macOS) or browser
+extension for a disallowed email domain. The existing Google lookup path can also record a
+Gemini refusal. Other sign-in agents are Claude, ChatGPT, Cursor, Microsoft Copilot and GitHub Copilot (Claude Code
 and Codex sign in on Claude's and ChatGPT's pages: such a row is filed under the agent the device
 enforces Identity Federation on, and under Claude or ChatGPT when it enforces both, its description
 then naming both). It also covers Identity Federation's plan block (`control =
 'identity_federation'`, `surface = 'prompt'`): a prompt refused because the agent is signed in to an
-account on a plan the policy blocks, by the prompt hooks (Claude Code, Codex, Cursor; a Cowork task
-under Claude) and by Scout's proxy (Claude and ChatGPT, Windows and macOS). Its description is the
-plan (`Personal plan not allowed`), and it counts like any other prompt row. A sign-in or plan block
-row's evidence is the account on the row itself: `account_email` (where Scout could read it) and,
-for a plan block, `account_plan`. Never the prompt, and nothing in `customer_storage`. The per-agent
+account on a plan the policy blocks. Prompt hooks cover Claude Code, Codex and Cursor.
+Only Identity Federation plan blocks from Cowork's Claude Code hook go to Claude. Other Cowork
+controls, including asks, stay with Claude Code. Scout's proxy covers Claude and ChatGPT on
+Windows and macOS. A plan block describes the reason (`Personal plan not allowed`) and counts
+like any other prompt row. A sign-in or plan block carries its evidence in `account_email` and,
+for plan blocks, `account_plan`. A true `account_email_inferred` means the binary processor
+filled the email from device discovery. A conflicting plan is unknown. The numeric issue is
+classified at ingestion and exported as `issue_detail`, matching `issue_types.issue_detail`.
+These rows contain no prompt or `customer_storage` evidence. The per-agent
 heuristics below remain the fallback for activity that predates the ledger (or a lakehouse where it
 is not yet populated), and for surfaces the hook does not cover — notably the Cowork inline proxy.
 
@@ -318,9 +326,9 @@ them to show what TraceForce enforced, never to suppress a finding or incident.
   TraceForce's ask; otherwise Claude's own permission prompt). `source = 'config'` is Claude's
   own permission rules, never TraceForce. Values are `accept` / `reject`. The source lives on
   the `tool_decision` row as `$.source`; a rejected call produces no `tool_result` row, and
-  `tool_result` rows carry only `$.success` for outcome. Claude emits the same
-  `tool_decision` rows, but TraceForce installs no hook there, so a `hook` source on its rows is
-  the user's own; its enforcement is the proxy (see Cowork below).
+  `tool_decision` rows. Cowork tasks run TraceForce's Claude Code hook, so a `hook` source on
+  Claude alone cannot identify who installed it. Only Cowork Identity Federation plan blocks go
+  to Claude's ledger through that hook. Check the ledger for the control and outcome.
 - Cowork: scout's inline proxy blocks with an HTTP 403 whose body is
   `{"error":"access_denied","message":"...blocked because it contains sensitive data."}` — the
   phrase is in `message`, not `error`. That body is not itself a log event: scout emits no

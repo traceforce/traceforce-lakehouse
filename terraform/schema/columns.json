@@ -742,7 +742,9 @@
       "customer_storage:string",
       "created_at:timestamp",
       "account_email:string",
-      "account_plan:string"
+      "account_plan:string",
+      "issue_detail:string",
+      "account_email_inferred:boolean"
     ]
   }
 }
