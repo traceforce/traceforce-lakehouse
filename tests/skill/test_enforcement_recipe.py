@@ -13,7 +13,7 @@ class SignInAttempts(unittest.TestCase):
         self.db = sqlite3.connect(":memory:")
         self.addCleanup(self.db.close)
         schema = json.loads((ROOT / "terraform/schema/columns.json").read_text(encoding="utf-8"))
-        for table in ("devices", "enforcement_events", "agent_events"):
+        for table in ("devices", "enforcement_events", "agent_events", "issue_types"):
             if table == "agent_events":
                 names = [col["name"] for col in schema[table]]
             else:
@@ -37,6 +37,18 @@ class SignInAttempts(unittest.TestCase):
             [(str(i), *row) for i, row in enumerate(rows)],
         )
         return self.db.execute(self.query).fetchone()[0] or 0
+
+    def test_issue_join_keeps_unclassified_events_and_skips_global_types(self):
+        doc = (ROOT / "skills/traceforce-lakehouse/reference/joins.md").read_text(encoding="utf-8")
+        query = doc.split("## Identity Federation event to its issue type", 1)[1].split("```sql", 1)[1].split("```", 1)[0]
+        self.db.execute("""INSERT INTO issue_types (issue_detail, applicable_to, name)
+                           VALUES ('email', 'global', 'Baseline'), ('email', 'instance', 'Blocked account')""")
+        self.db.execute("""INSERT INTO enforcement_events (id, control, issue_detail)
+                           VALUES (1, 'identity_federation', 'email'), (2, 'identity_federation', NULL),
+                                  (3, 'identity_federation', 'other'), (4, 'sensitive_data', NULL)""")
+        self.assertCountEqual(self.db.execute(query).fetchall(), [
+            (1, "email", "Blocked account"), (2, None, None), (3, "other", None),
+        ])
 
     def test_undated_row_does_not_enter_the_period(self):
         self.assertEqual(self.count((None, "device", "one@example.com")), 0)

@@ -6,6 +6,7 @@ Joins:
 - person: account_email when it is set (check account_email_inferred to distinguish device discovery from a direct observation). Otherwise (identity enrichment, may be unresolved) LEFT JOIN agent_conversations on (org_id, device_id, conversation_external_id) — but resolve identity ONLY when exactly one row matches. The same conversation_external_id can exist under two agent_account_id on a device (agent_conversations is unique on (org_id, agent_account_id, conversation_external_id)), so match via a scalar/aggregated subquery (or a GROUP BY that keeps one enforcement row) to avoid fanning out and double-counting enforcement, and leave the person NULL when >1 candidate matches or the conversation row is absent. Then agent_conversations.agent_account_id → agent_accounts.agent_email
 - device owner (for display): device_id → devices.device_native_id → device_owner_mappings.owner_email
 - agent name: agent_type → agent_catalog.agent_type (the ledger's agent_type is the AgentIdentity decoded to text, same vocabulary as agent_catalog.agent_type)
+- Identity Federation: enforcement_events.issue_detail = issue_types.issue_detail AND issue_types.applicable_to = 'instance' (LEFT JOIN to keep unclassified events)
 - the enforced tool call: tool_use_id = agent_events.tool_call_id (same session) on tool-call surfaces; for prompt surfaces the turn is message_external_id (see its note)
 
 Unique in the source (Iceberg does not enforce it; the mirror is keyed by `id`):
