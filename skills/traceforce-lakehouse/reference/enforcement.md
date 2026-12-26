@@ -6,8 +6,9 @@ recorded directly — see the authoritative source below. Historically it had to
 from the agent_events logs per agent using the literals further down; that path is now the
 fallback, not the primary answer.
 
-**Authoritative source (ENG-654): the `enforcement_events` table.** Scout's hook now records what
-it enforced — block/warn × deny/ask/deny_once/allowed_after_warn, per control and surface, plus
+**Authoritative source (ENG-654): the `enforcement_events` table.** Scout's hooks now record what
+they enforce (and Scout's proxy and browser extension record the Identity Federation sign-ins they
+block, and the proxy the Claude and ChatGPT prompts it refuses for their plan) — block/warn × deny/ask/deny_once/allowed_after_warn, per control and surface, plus
 the user's approval of an ask (`ask_approved`, written by the collector) — as a
 structured, append-only ledger, mirrored to the lakehouse as `enforcement_events` (see
 `tables/enforcement_events.md`). Prefer it for "what did TraceForce prevent" — **when it has
@@ -68,12 +69,26 @@ file's override pairs on its own `correlation_id`), but a count is per attempt:
   shell-form copy of one `PreToolUse`) writes TWO rows for ONE call — they share the `tool_use_id`,
   so they fold into one attempt too. Never count raw `record_id` rows.
 - A row with no correlation id and no attempt id (Cursor's file-read and MCP callbacks, Copilot's
-  prompt blocks) is clustered instead: rows with the same session, kind (sensitive data, or a risky
-  action for the containment and MCP controls), prompt-or-tool, tool name, description and mode are
+  prompt blocks, a Claude prompt the proxy refused for its plan) is clustered instead: rows with the
+  same session, kind (sensitive data, Identity Federation, or a risky action for the containment and
+  MCP controls), prompt-or-tool, tool name, description and mode are
   one attempt when they land within 3 seconds. The tile keeps the first copy and drops any copy within
   3 seconds of the last copy it kept; the SQL below starts a new attempt after any gap over 3 seconds.
   They differ only for a run of copies each under 3 seconds apart that lasts longer than 3 seconds,
   which a double-fired hook does not produce.
+- An Identity Federation sign-in row (`surface = 'sign_in'`) has no session or attempt id.
+  Before upload, the proxy records one attempt for repeated blocked email steps with the same
+  agent, device and email within 60 seconds of the previous step. The extension records each flow
+  and account once. For the same Google refusal, the proxy and extension share a record ID, so
+  even a later retry on the same Google sign-in page with the same account can remain one row.
+  The tile and SQL group the rows they receive by agent, device and account (`account_email`).
+  A gap over 60 seconds starts a new attempt. Retries within a minute of the previous row
+  stay one attempt. Each email tried is its own attempt, so the
+  count matches the rows Policy Enforcement Tracking lists. The tile groups before its day and person
+  filters, and the SQL reads sign-ins from before its period, so both pick attempts by their first row.
+  Count each sign-in with no device id separately. After a device is deleted, the remaining ledger
+  rows cannot prove that two sign-ins came from the same device. Exclude rows without a known
+  enforcement time (`detected_at`) from time-bounded counts.
 - An attempt is prevented when any of its rows is (a file the user let through leaves the others
   prevented); it is pending only when every row is pending.
 
@@ -81,12 +96,15 @@ The recipe (Athena/Trino; translate as the engine sections of SKILL.md say), for
 
 ```sql
 WITH ev AS (
-  -- The period you are asking about (bound on detected_at, the enforcement time).
+  -- The period you are asking about (bound on detected_at, the enforcement time). Sign-ins are also
+  -- read from before it: an attempt that began before the period is not counted in it (below).
   SELECT *,
          CASE WHEN surface IN ('prompt', 'prompt_file') THEN message_external_id ELSE tool_use_id END AS attempt_id,
-         NULLIF(correlation_id, '') AS corr
+         NULLIF(correlation_id, '') AS corr,
+         CASE WHEN detected_at < current_timestamp - INTERVAL '30' DAY THEN 1 ELSE 0 END AS before_period
   FROM enforcement_events
-  WHERE detected_at >= current_timestamp - INTERVAL '30' DAY
+  WHERE detected_at IS NOT NULL
+    AND (detected_at >= current_timestamp - INTERVAL '30' DAY OR surface = 'sign_in')
 ),
 -- A deny_once the user re-submitted past: its allowed_after_warn shares the correlation_id
 -- (searched over the whole ledger: an override can land just after the period).
@@ -186,38 +204,64 @@ l3 AS (SELECT node, MIN(lbl) AS lbl FROM (SELECT node, lbl FROM l2 UNION ALL
 l4 AS (SELECT node, MIN(lbl) AS lbl FROM (SELECT node, lbl FROM l3 UNION ALL
          SELECT e.b AS node, l.lbl FROM edges e JOIN l3 l ON l.node = e.a) t GROUP BY node),
 -- Rows with no id at all (Cursor file-read / MCP callbacks, Copilot prompts): copies of one hook
--- fire land within 3 seconds, so cluster them on the tile's id-less identity and time.
+-- fire land within 3 seconds, so cluster them on the tile's id-less identity and time. Identity
+-- Federation sign-ins (no session) cluster per agent, device and account within 60 seconds instead.
 idless AS (
-  SELECT final, detected_at,
-         concat('t|', org_id, '|', agent_type, '|', COALESCE(device_id, ''), '|', conversation_external_id, '|',
-                CASE WHEN control = 'sensitive_data' THEN 'sensitive_data' ELSE 'risky_action' END, '|',
+  SELECT final, before_period, detected_at, surface = 'sign_in' AS sign_in,
+         CASE WHEN surface = 'sign_in'
+              THEN concat('s|', org_id, '|', agent_type, '|',
+                          COALESCE(NULLIF(device_id, ''), concat('row:', id)), '|', COALESCE(account_email, ''))
+              ELSE concat('t|', org_id, '|', agent_type, '|', COALESCE(device_id, ''), '|', conversation_external_id, '|',
+                CASE control WHEN 'sensitive_data' THEN 'sensitive_data'
+                             WHEN 'identity_federation' THEN 'identity_federation' ELSE 'risky_action' END, '|',
                 CASE WHEN surface IN ('prompt', 'prompt_file') THEN 'prompt' ELSE 'tool_call' END, '|',
-                CASE WHEN surface IN ('prompt', 'prompt_file') THEN 'prompt with sensitive data'
+                CASE WHEN control = 'identity_federation' THEN 'prompt on a blocked plan'
+                     WHEN surface IN ('prompt', 'prompt_file') THEN 'prompt with sensitive data'
                      ELSE COALESCE(tool_name, 'tool') END, '|',
-                COALESCE(substr(description, 1, 600), ''), '|', mode) AS grp
+                COALESCE(substr(description, 1, 600), ''), '|', mode) END AS grp
   FROM keyed WHERE own_key IS NULL AND corr_key IS NULL
 ),
 islands AS (
-  SELECT final, grp,
-         SUM(CASE WHEN prev IS NULL OR detected_at > prev + INTERVAL '3' SECOND THEN 1 ELSE 0 END)
+  SELECT final, before_period, grp,
+         SUM(CASE WHEN prev IS NULL
+                    OR detected_at > prev + (CASE WHEN sign_in THEN INTERVAL '60' SECOND ELSE INTERVAL '3' SECOND END)
+                  THEN 1 ELSE 0 END)
            OVER (PARTITION BY grp ORDER BY detected_at ROWS UNBOUNDED PRECEDING) AS n
-  FROM (SELECT final, grp, detected_at,
+  FROM (SELECT final, before_period, grp, sign_in, detected_at,
                LAG(detected_at) OVER (PARTITION BY grp ORDER BY detected_at) AS prev
         FROM idless) t
 ),
 attempts AS (
-  SELECT l.lbl AS attempt, k.final FROM keyed k JOIN l4 l ON l.node = COALESCE(k.own_key, k.corr_key)
+  SELECT l.lbl AS attempt, k.final, k.before_period FROM keyed k JOIN l4 l ON l.node = COALESCE(k.own_key, k.corr_key)
   UNION ALL
-  SELECT concat(grp, '|', CAST(n AS VARCHAR)) AS attempt, final FROM islands
+  SELECT concat(grp, '|', CAST(n AS VARCHAR)) AS attempt, final, before_period FROM islands
 )
--- An attempt is prevented when any of its rows is final; pending only when none is.
+-- An attempt is prevented when any of its rows is final; pending only when none is. A sign-in attempt
+-- with a row from before the period began there, so it is that period's (as the tile counts it).
 SELECT SUM(CASE WHEN f = 1 THEN 1 ELSE 0 END) AS prevented_attempts,
        SUM(CASE WHEN f = 0 THEN 1 ELSE 0 END) AS pending_attempts
-FROM (SELECT attempt, MAX(final) AS f FROM attempts GROUP BY attempt) per_attempt
+FROM (SELECT attempt, MAX(final) AS f FROM attempts GROUP BY attempt HAVING MAX(before_period) = 0) per_attempt
 ```
 
 It covers
-the hook-enforced agents (Claude Code, ChatGPT Codex, GitHub Copilot CLI, Cursor). The per-agent
+the hook-enforced agents (Claude Code, ChatGPT Codex, GitHub Copilot CLI, Cursor and Claude for
+Cowork plan blocks). Identity Federation's sign-in block (`control = 'identity_federation'`,
+`surface = 'sign_in'`) records a sign-in stopped by Scout's proxy (Windows and macOS) or browser
+extension for a disallowed email domain. The existing Google lookup path can also record a
+Gemini refusal. Other sign-in agents are Claude, ChatGPT, Cursor, Microsoft Copilot and GitHub Copilot (Claude Code
+and Codex sign in on Claude's and ChatGPT's pages: such a row is filed under the agent the device
+enforces Identity Federation on, and under Claude or ChatGPT when it enforces both, its description
+then naming both). It also covers Identity Federation's plan block (`control =
+'identity_federation'`, `surface = 'prompt'`): a prompt refused because the agent is signed in to an
+account on a plan the policy blocks. Prompt hooks cover Claude Code, Codex and Cursor.
+Only Identity Federation plan blocks from Cowork's Claude Code hook go to Claude. Other Cowork
+controls, including asks, stay with Claude Code. Scout's proxy covers Claude and ChatGPT on
+Windows and macOS. A plan block describes the reason (`Personal plan not allowed`) and counts
+like any other prompt row. A sign-in or plan block carries its evidence in `account_email` and,
+for plan blocks, `account_plan`. A true `account_email_inferred` means the binary processor
+filled the email from device discovery. A conflicting plan is unknown. The numeric issue is
+classified at ingestion and exported as `issue_detail`, matching `issue_types.issue_detail`.
+These rows contain no prompt or `customer_storage` evidence. The per-agent
 heuristics below remain the fallback for activity that predates the ledger (or a lakehouse where it
 is not yet populated), and for surfaces the hook does not cover — notably the Cowork inline proxy.
 
@@ -282,9 +326,9 @@ them to show what TraceForce enforced, never to suppress a finding or incident.
   TraceForce's ask; otherwise Claude's own permission prompt). `source = 'config'` is Claude's
   own permission rules, never TraceForce. Values are `accept` / `reject`. The source lives on
   the `tool_decision` row as `$.source`; a rejected call produces no `tool_result` row, and
-  `tool_result` rows carry only `$.success` for outcome. Claude emits the same
-  `tool_decision` rows, but TraceForce installs no hook there, so a `hook` source on its rows is
-  the user's own; its enforcement is the proxy (see Cowork below).
+  `tool_decision` rows. Cowork tasks run TraceForce's Claude Code hook, so a `hook` source on
+  Claude alone cannot identify who installed it. Only Cowork Identity Federation plan blocks go
+  to Claude's ledger through that hook. Check the ledger for the control and outcome.
 - Cowork: scout's inline proxy blocks with an HTTP 403 whose body is
   `{"error":"access_denied","message":"...blocked because it contains sensitive data."}` — the
   phrase is in `message`, not `error`. That body is not itself a log event: scout emits no

@@ -123,6 +123,19 @@ LEFT JOIN agent_issues ai ON ai.issue_type_control_id = itc.id AND ai.agent_acco
 GROUP BY f.id, f.issue_detail, it.criticality
 ```
 
+## Identity Federation event to its issue type
+
+The lakehouse exports `enforcement_events.issue_detail` as text. Match it to the instance
+type to get the issue name. An event can have no classification or no matching catalog row.
+Keep the filter in the join so those events stay in the result.
+
+```sql
+SELECT e.id, e.issue_detail, it.name AS issue_name
+FROM enforcement_events e
+LEFT JOIN issue_types it ON it.issue_detail = e.issue_detail AND it.applicable_to = 'instance'
+WHERE e.control = 'identity_federation'
+```
+
 ## Sensitive-data finding to its custom type
 
 Use when a `sensitive_data_findings.type` reads `custom_<id>`: an org-defined custom type, whose
