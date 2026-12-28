@@ -26,7 +26,7 @@
 //   title, description   for the home page
 //   order                optional number: lower comes first on the home page (then by folder name)
 //   params               { name: { pattern, timestamp?, emptyIsNull? } }: the values its pages may send
-//   routes               { name: async (query, { run, runAll, arg }) => json }, served at /<folder>/api/<name>
+//   routes               { name: async (query, { run, runAll, arg, local }) => json }, served at /<folder>/api/<name>
 // run("x", params) runs the folder's queries/x.sql (Athena), queries/bigquery/x.sql (BigQuery),
 // queries/databricks/x.sql (Databricks), queries/snowflake/x.sql (Snowflake) or queries/duckdb/x.sql (DuckDB)
 // through the skill's athena_query.sh, bq_query.sh, databricks_query.sh, snowflake_query.sh or
@@ -154,7 +154,7 @@ function helpers(dir, params) {
     if (!q.has(name)) throw new BadRequest(`missing ${name}`);
     return q.get(name);
   }
-  return { run, runAll, arg };
+  return { run, runAll, arg, local: CLOUDS.join() === "duckdb" };
 }
 
 const found = [];

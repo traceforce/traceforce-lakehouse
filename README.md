@@ -3,7 +3,8 @@
 Query your AI-agent activity (Claude Code, Claude, Cursor, GitHub Copilot, ChatGPT) and
 TraceForce findings in plain English, with SQL, or on ready-made dashboards. Everything runs in
 your own cloud: one Terraform module sets up Iceberg tables, loaded hourly, on **AWS (Athena)**,
-**AWS (Snowflake)**, **GCP (BigQuery)**, **Azure (Snowflake)** or **Azure (Databricks)**.
+**AWS (Snowflake)**, **GCP (BigQuery)**, **Azure (Snowflake)** or **Azure (Databricks)**. On a
+trial it runs on your laptop instead: see [Local lakehouse (trial)](#local-lakehouse-trial).
 
 ## Examples
 
@@ -65,6 +66,25 @@ flowchart LR
    /plugin marketplace add traceforce/traceforce-lakehouse
    /plugin install traceforce-lakehouse@traceforce
    ```
+
+## Local lakehouse (trial)
+
+A trial needs no cloud and no Terraform. TraceForce Scout keeps the activity in a DuckDB database on
+the laptop, and the plugin (step 2 above) and the TraceForce console read it there. It holds less than
+a cloud lakehouse:
+
+| | Local (trial) | Cloud |
+|---|---|---|
+| Agent activity | This laptop's only. Metadata tables cover the whole organization | Every device in the organization |
+| Kept for | 30 days | Until you delete it |
+| First load | Up to 7 days from before Scout, for Claude Code, Codex, Cowork, Copilot CLI and Cursor | The last few days in your bucket |
+| New activity | Usually within 20 minutes | Hourly |
+| Who can read it | The laptop's only user account. Once a second account has existed, only an administrator (root) | Anyone you give access to |
+| SQL | DuckDB | Athena, BigQuery, Snowflake or Databricks |
+
+Scout adds activity while local storage and the Logging Policy are on for the organization. For every
+device and a longer history, connect your storage in TraceForce Settings and [deploy](#deploy) the
+module for your cloud.
 
 ## Before you start
 

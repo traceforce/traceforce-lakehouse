@@ -36,13 +36,13 @@ const byTs = k => (a, b) => (a[k] > b[k]) - (a[k] < b[k]);
 
 export const routes = {
   // Totals, charts and unattributed devices for the last 90 days.
-  async overview(_, { runAll }) {
+  async overview(_, { runAll, local }) {
     const r = await runAll(Object.fromEntries(
       ["activity", "models", "unattributed", "unattributed_devices", "freshness"].map(k => [k, [k]])));
     const fresh = r.freshness;
     delete r.freshness;
     r.unattributed_devices = newestPer(r.unattributed_devices, "device_native_id", "last_seen_at");
-    return { ...r, generated_at: new Date().toISOString().slice(0, 16).replace("T", " ") + " UTC",
+    return { ...r, local, generated_at: new Date().toISOString().slice(0, 16).replace("T", " ") + " UTC",
       ingested_through: latest(fresh, "ingested_through"), events_through: latest(fresh, "events_through") };
   },
   // The latest sessions across everyone, for one agent or all, before a user is picked.

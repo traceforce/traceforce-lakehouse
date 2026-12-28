@@ -19,12 +19,14 @@ CREATE OR REPLACE TEMP MACRO tf_upload_ts(name) AS TRY_CAST(regexp_replace(
   regexp_extract(name, '^([0-9]{8}_[0-9]{6}\.[0-9]{3})_', 1),
   '^([0-9]{4})([0-9]{2})([0-9]{2})_([0-9]{2})([0-9]{2})([0-9]{2})', '\1-\2-\3 \4:\5:\6') AS TIMESTAMP);
 
--- Scout writes <name>.tmp and then renames it, so the glob only sees complete files.
+-- Scout writes <name>.tmp and then renames it, so the glob only sees complete files. One batch of
+-- them: the caller runs this file again until it loads none, so a run cut short keeps its batches.
 CREATE OR REPLACE TEMP TABLE files AS
 FROM (SELECT file, replace(file, '\', '/') AS path
       FROM glob(getvariable('troot') || 'agent=*/dt=*/**/*.json.gz'))
 WHERE tf_upload_ts(parse_filename(file)) >= getvariable('cutoff')
-  AND path NOT IN (SELECT path FROM loaded_files) AND path NOT IN (SELECT unnest(getvariable('skip')));
+  AND path NOT IN (SELECT path FROM loaded_files) AND path NOT IN (SELECT unnest(getvariable('skip')))
+ORDER BY file LIMIT 100;
 SET VARIABLE new_files = (SELECT list(file) FROM files);
 
 -- OTLP nanoseconds (JSON text) to UTC TIMESTAMP: 0 (OTLP's "unknown") and non-integers become

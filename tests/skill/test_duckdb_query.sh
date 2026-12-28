@@ -51,6 +51,9 @@ for os in "Darwin|/Library/Application Support/Traceforce/lakehouse/db/lakehouse
 done
 
 TRACEFORCE_LAKEHOUSE_DB="$W/none" check "no database: exit 3, says why" 3 "" "no local lakehouse on this device: $W/none is missing (local storage is off" -- "$COUNT"
+mkdir -m 000 "$W/closed"
+TRACEFORCE_LAKEHOUSE_DB="$W/closed/db" check "a database closed to this account: exit 1, says why" 1 "" "you can't read this device's local lakehouse" -- "$COUNT"
+rmdir "$W/closed"
 TRACEFORCE_DUCKDB="$W/none" check "no Scout CLI: exit 3" 3 "" "no local lakehouse on this device: $W/none is missing" -- "$COUNT"
 check "a query answers" 0 $'n\n2' "" -- "$COUNT"
 [[ "$(cat "$W/err")" == "" ]] || { echo "FAIL  a query printed: $(cat "$W/err")"; fails=$((fails + 1)); }

@@ -168,9 +168,9 @@ example SQL is Athena/Trino. Translate to Databricks SQL:
 
 ## Local (DuckDB, trial)
 
-A trial has no cloud lakehouse: Scout keeps the org's agent activity and a snapshot of its metadata
-tables in a DuckDB database on the device, and `duckdb_query.sh` reads it through Scout's own duckdb
-CLI. Use it only when no cloud or engine is named.
+A trial has no cloud lakehouse: Scout keeps this device's agent activity and a snapshot of the org's
+metadata tables in a DuckDB database on the device, and `duckdb_query.sh` reads it through Scout's
+own duckdb CLI. Use it only when no cloud or engine is named.
 
 ```bash
 "${CLAUDE_SKILL_DIR}/scripts/duckdb_query.sh" "SELECT agent, count(*) FROM agent_events WHERE ts > now() - INTERVAL 7 DAY GROUP BY 1"

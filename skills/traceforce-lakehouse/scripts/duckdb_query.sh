@@ -18,8 +18,9 @@
 # Optional: TRACEFORCE_LAKEHOUSE_MAX_ROWS rows to print (default 200; 0 = all).
 # Output: CSV on stdout, a NULL as an empty cell as the other scripts print it; "-- 0 rows" and any
 # truncation note on stderr.
-# Exit 1 with DuckDB's error when the query fails, or when Scout is still updating the database;
-# 2 refused; 3 no local lakehouse on this device (local storage is off, or Scout hasn't built it).
+# Exit 1 with DuckDB's error when the query fails, when Scout is still updating the database, or when
+# this account may not read it; 2 refused; 3 no local lakehouse on this device (local storage is off,
+# or Scout hasn't built it).
 #
 # Read-only: the database opens read-only, with no access to other files, the network or
 # extensions (DuckDB won't turn that back on); in UTC, as ts is. The keyword check only fails faster.
@@ -51,9 +52,15 @@ case "$(uname -s)" in
 esac
 DB="${TRACEFORCE_LAKEHOUSE_DB:-$DB}"
 DUCKDB="${TRACEFORCE_DUCKDB:-$DUCKDB}"
+DOCS="https://github.com/traceforce/traceforce-lakehouse#local-lakehouse-trial"
+# Scout closes the folder to everyone but root and the one account it lets in.
+if [[ -d "$(dirname "$DB")" && ! -x "$(dirname "$DB")" ]]; then
+  echo "you can't read this device's local lakehouse: only its one user account can, and once a second account has existed, only an administrator. See $DOCS" >&2
+  exit 1
+fi
 for f in "$DB" "$DUCKDB"; do
   if [[ ! -f "$f" ]]; then
-    echo "no local lakehouse on this device: $f is missing (local storage is off for this org, this Scout build has no local lakehouse, or Scout hasn't built it yet)" >&2
+    echo "no local lakehouse on this device: $f is missing (local storage is off for this org, this Scout build has no local lakehouse, or Scout hasn't built it yet). See $DOCS" >&2
     exit 3
   fi
 done
