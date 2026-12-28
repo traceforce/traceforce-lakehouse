@@ -51,7 +51,7 @@ Tests the hooks don't run:
   or newer.
 - the Azure Databricks query script's read-only checks, offline, no cloud access:
   `tests/skill/test_databricks_query.sh`.
-- the local (trial) lakehouse's query script, offline (bash, gzip and the duckdb CLI):
+- the local (trial) lakehouse's query script, offline (bash and the duckdb CLI):
   `tests/skill/test_duckdb_query.sh`.
 - the Snowflake query script's query lifecycle (an interrupt cancels the running query; the
   connection is closed), offline with a stand-in connector: `tests/skill/test_snowflake_query.sh`.

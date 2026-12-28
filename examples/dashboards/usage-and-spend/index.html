@@ -507,6 +507,7 @@
     $("sample").hidden = !isSample;
 
     const range = $("range");
+    if (DATA.local) range.querySelector('[value="90"]').remove(); // Scout keeps 30 days
     range.value = String(state.days);
     range.addEventListener("change", () => { state.days = +range.value; render(); });
 

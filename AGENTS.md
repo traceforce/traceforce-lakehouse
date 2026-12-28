@@ -49,7 +49,7 @@ Only Claude Code is verified end to end so far.
   (`az login`), the Databricks CLI signed in (`databricks auth login`) or `DATABRICKS_CLIENT_ID` /
   `DATABRICKS_CLIENT_SECRET` for a read-only service principal, listed in the module's reader
   inputs (its Databricks OAuth secret, generated in Databricks; not an Entra client secret).
-- **Local (trial device):** the duckdb CLI, 1.3 or newer. No sign-in.
+- **Local (trial device):** nothing to install (Scout ships the duckdb CLI) and no sign-in.
 - Read-only: `athena_query.sh` / `bq_query.sh` / `snowflake_query.sh` / `databricks_query.sh` / `duckdb_query.sh` refuse non-read statements
   (see each script's allowlist), and the query identity should be a read-only reader (on Azure,
   not the deployer or a workspace admin); on Snowflake the script also runs every query as the

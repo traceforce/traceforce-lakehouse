@@ -63,7 +63,6 @@ indented under it, the fix, and exits 2. Then:
   `SNOWFLAKE_DEFAULT_CONNECTION_NAME=<name> node ...`. If they do, use the same variable in step 2. A
   missing `snowflake-connector-python`: show the install command from the fix; the user runs it. The
   reader role grant needs a Snowflake admin; don't try to grant it.
-- DuckDB: a missing duckdb CLI: show the install command from the fix; the user runs it.
 
 If `node` itself isn't found, tell the user the dashboards need Node 18 or later, and stop.
 

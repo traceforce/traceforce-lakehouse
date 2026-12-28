@@ -8,13 +8,13 @@
 // either lake.
 //
 //   node tests/dashboards/compare_on_fixture.mjs [prefix]   # e.g. incident-triage, or usage-and-spend/sessions
-//   node tests/dashboards/compare_on_fixture.mjs --duckdb [prefix]   # DuckDB, on an empty local lakehouse
+//   node tests/dashboards/compare_on_fixture.mjs --duckdb [prefix]   # DuckDB, on an empty database
 //
 // Needs Node 18 or later, snowflake_query.sh's credentials for a user holding the reader role (or, with
 // --duckdb, the duckdb CLI), and athena_query.sh's AWS credentials and region (any Athena lakehouse: only
 // its workgroup is used).
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -25,9 +25,14 @@ const SCRIPTS = join(ROOT, "skills", "traceforce-lakehouse", "scripts");
 const { ENGINES, buildSql, parseCsv } = await import(join(DASH, "engines.mjs"));
 const OTHER = process.argv.includes("--duckdb") ? "duckdb" : "snowflake", NAME = { duckdb: "DuckDB", snowflake: "Snowflake" }[OTHER];
 const PREFIX = process.argv.slice(2).find(a => !a.startsWith("--")) || "";
-// DuckDB runs on an empty local lakehouse, which the fixture's CTEs shadow.
+// DuckDB runs on an empty database, which the fixture's CTEs shadow, through the duckdb CLI on PATH.
 const LOCAL = OTHER === "duckdb" ? mkdtempSync(join(tmpdir(), "local-lakehouse-")) : null;
-if (LOCAL) { mkdirSync(join(LOCAL, "lake")); process.on("exit", () => rmSync(LOCAL, { recursive: true, force: true })); }
+let LOCAL_ENV = null;
+if (LOCAL) {
+  process.on("exit", () => rmSync(LOCAL, { recursive: true, force: true }));
+  LOCAL_ENV = { TRACEFORCE_LAKEHOUSE_DB: join(LOCAL, "lakehouse.duckdb"), TRACEFORCE_DUCKDB: execFileSync("which", ["duckdb"], { encoding: "utf8" }).trim() };
+  execFileSync(LOCAL_ENV.TRACEFORCE_DUCKDB, [LOCAL_ENV.TRACEFORCE_LAKEHOUSE_DB, "-c", "SELECT 1"], { stdio: "ignore" });
+}
 const PARAMS = Object.fromEntries(await Promise.all(["usage-and-spend", "incident-triage"]
   .map(async d => [d, (await import(join(DASH, d, "api.mjs"))).params])));
 
@@ -307,7 +312,7 @@ function run(cloud, dash, name, values) {
   if (Buffer.byteLength(sql) >= 128 * 1024) throw new Error(`${cloud} ${name}: ${Buffer.byteLength(sql)} bytes of SQL, at or over Linux's 128 KiB argument limit; shrink the fixture`);
   const out = execFileSync(join(SCRIPTS, e.script), [sql],
     { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, TRACEFORCE_LAKEHOUSE_MAX_ROWS: "0",
-      ...(LOCAL && { TRACEFORCE_LAKEHOUSE_DIR: join(LOCAL, "lake"), TRACEFORCE_LAKEHOUSE_CACHE: join(LOCAL, "cache") }) },
+      ...LOCAL_ENV },
       maxBuffer: 1 << 30 }); // every row, so past execFileSync's 1 MiB default
   return parseCsv(out, { lowerHeader: e.lowerHeader, warn: () => {} });
 }

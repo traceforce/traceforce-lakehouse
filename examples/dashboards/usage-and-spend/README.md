@@ -25,7 +25,7 @@ Prompt text leaves the lake only for the session you open.
 
 ## What it shows
 
-- **Filters** for the last 7, 30 or 90 days (UTC, ending today),
+- **Filters** for the last 7, 30 or 90 days (UTC, ending today; a trial device keeps 30),
   agent and user. Every panel follows them.
 - **Totals**: cost, active users, sessions, prompts, tool calls, tokens and cache share.
 - **Daily cost by agent**, **daily sessions by agent**, **top users by cost**, **cost by model**,
