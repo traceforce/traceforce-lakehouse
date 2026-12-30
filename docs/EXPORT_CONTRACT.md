@@ -86,6 +86,22 @@ Decoded columns (`[]` = JSON text array):
 - `enforcement_events`: `agent_type`, `control`, `surface`, `mode`, `action`,
   `risky_action_subcategory`, `sensitive_data_category`
 
+In 1.13.0, `enforcement_events.metadata` is optional JSON text. Model Selection
+uses `control = 'model_selection'`, `surface = 'model_request'`, `mode = 'block'`
+and `action = 'deny'`. Version 1 carries a `details` object with `reason`,
+`request_kind`, `llm_model_type` and an optional catalog `host_pattern`.
+If the workspace match is unique, `agent_user` carries `source = workspace`
+and an inferred `account_id`. Resolve it only within the event tenant, device,
+sandbox and app. Each event ID counts as one refused request.
+Optional `policy` contains `attribution` and tenant policy `ids`. Exporters
+omit unrecognized payloads. Count the row even when metadata is absent.
+
+**Upgrade to 1.13.0.** On AWS and Azure, applying the new schema recreates
+only the `enforcement_events` mirror for this change. Run the mirror after
+applying to refill it, or wait for the daily 12:30 UTC run. The Databricks
+`freshness` view can still say the table is fresh while it is empty.
+Check the row count before relying on prevention totals.
+
 `mcp_categories.resource_type` uses an explicit `ISSUE_DETAIL_MCP_RESOURCE_TYPE_` prefix, so it
 reads `public` / `internal_apps`.
 

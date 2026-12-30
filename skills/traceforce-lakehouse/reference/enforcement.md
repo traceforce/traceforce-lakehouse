@@ -25,6 +25,16 @@ completeness matters, say so and check the devices' scout versions in `device_co
 record: scout consumes the hook's enforcement records into it and does NOT store them as telemetry,
 so `agent_events` has no `traceforce.enforcement` rows to fall back to.)
 
+**Model Selection.** The proxy records one `model_selection` denial per
+refused `model_request`. Count each ledger `id` separately even if two
+requests share a conversation and timestamp. A pre-chat `attempt_` value
+is a grouping key and has no conversation to join. Never infer a login from
+the device owner. When `metadata` v1 has `agent_user.source = workspace`,
+look up `agent_user.account_id` in `agent_accounts` for the same org,
+device, sandbox and app. Label the result inferred. Otherwise report unknown.
+Missing or older metadata still counts. Hook telemetry cannot reconstruct
+proxy refusals outside the ledger's coverage.
+
 What counts as **prevented** (the incident-triage tile applies the same rule):
 
 - `deny` — always.
@@ -158,7 +168,8 @@ counted AS (
 ),
 keyed AS (
   SELECT counted.*,
-         CASE WHEN NULLIF(attempt_id, '') IS NOT NULL
+         CASE WHEN surface = 'model_request' THEN concat('m|', org_id, '|', id)
+              WHEN NULLIF(attempt_id, '') IS NOT NULL
               THEN concat('a|', org_id, '|', agent_type, '|', COALESCE(device_id, ''), '|',
                           conversation_external_id, '|', attempt_id) END AS own_key,
          CASE WHEN corr IS NOT NULL THEN concat('c|', org_id, '|', corr) END AS corr_key
