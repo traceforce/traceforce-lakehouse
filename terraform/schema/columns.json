@@ -740,7 +740,8 @@
       "description:string",
       "detected_at:timestamp",
       "customer_storage:string",
-      "created_at:timestamp"
+      "created_at:timestamp",
+      "metadata:string"
     ]
   }
 }
